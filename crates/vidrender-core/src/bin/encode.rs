@@ -36,6 +36,12 @@ struct Args {
     scale: Option<String>,
     #[arg(long, default_value_t = 18)]
     crf: u8,
+    /// Optional audio file to mux into the output (looped to fill the film by default).
+    #[arg(long)]
+    audio: Option<PathBuf>,
+    /// Do not loop the audio when it is shorter than the video.
+    #[arg(long, default_value_t = false)]
+    no_loop: bool,
 }
 
 /// Exit codes: 0 success, 2 argument/spec error, 3 ffmpeg failure.
@@ -97,7 +103,18 @@ fn run() -> Result<(), EncodeError> {
             Some(s) => Some(parse_scale(s)?),
             None => None,
         },
+        audio: args.audio.clone(),
+        loop_audio: !args.no_loop,
     };
+
+    if let Some(path) = &opts.audio {
+        if !path.is_file() {
+            return Err(EncodeError::InvalidSpec(format!(
+                "audio file not found: {}",
+                path.display()
+            )));
+        }
+    }
 
     // Every progress event is a JSON line on stderr.
     let cb: ProgressCallback = Arc::new(|ev: ProgressEvent| emit(ev));

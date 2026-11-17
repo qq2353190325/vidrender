@@ -38,6 +38,9 @@ pub struct RenderRequest {
     pub encoder: EncoderMode,
     /// Inclusive frame index range `START-END`; `None` renders the whole plan.
     pub frame_range: Option<(u32, u32)>,
+    /// Optional audio file to mux (looped to fill the film by default).
+    pub audio: Option<PathBuf>,
+    pub loop_audio: bool,
     pub on_progress: Option<ProgressCallback>,
 }
 
@@ -158,6 +161,8 @@ pub fn render(req: RenderRequest) -> Result<PathBuf> {
     let opts = EncodeOptions {
         crf: req.crf,
         scale: None,
+        audio: req.audio.clone(),
+        loop_audio: req.loop_audio,
     };
     let mut active = match req.encoder {
         EncoderMode::Pipe => ActiveEncoder::Pipe(PipeEncoder::new(opts, req.on_progress.clone())),

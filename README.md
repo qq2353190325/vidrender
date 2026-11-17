@@ -6,9 +6,9 @@ HyperFrames 渲染内核的 Rust 实现：**用系统 WebView 取代下载来的
 `Puppeteer 驱动 Chrome → 逐帧 seek → 截图 → FFmpeg 编码`。本项目保留这条链路的
 形状，把前两段换成 Rust + 操作系统自带的 WebView。
 
-> 状态：**M1a 小内核 + M1b 大内核已跑通**。系统 WebView2（Windows）逐帧渲染 +
-> FFmpeg 编码已端到端验证（90 帧 → H.264）；macOS WKWebView 分支已写但未在本机验证。
-> 路线图、定位与能力对照见工作区根目录的 `全架构.MD` / `大内核.MD` / `小内核.MD`。
+> 状态：**M1a 小内核 + M1b 大内核 + M2 音频已跑通**。系统 WebView2（Windows）
+> 逐帧渲染 + FFmpeg 编码已端到端验证（90 帧 → H.264），BGM 循环 mux 出带 aac 音轨 MP4；
+> macOS WKWebView 分支已写但未在本机验证。路线图已把音频提前为 M2（见工作区根 `全架构.MD`）。
 
 ## 为什么可行
 
@@ -46,8 +46,15 @@ vid render examples/hello/index.html --frames 0-29 --output out/part.mp4
 # 先落盘 PNG 再编码（A/B 对比用；pipe 为零帧文件默认路径）
 vid render examples/hello/index.html --encoder dir --output out/dir.mp4
 
+# 带 BGM：音轨循环填满全片（短 BGM 自动 loop）；--no-loop 则播完静音
+vid render examples/hello/index.html --audio path/to/bgm.wav --output out/with-audio.mp4
+
 # 小内核独立使用：外部程序生成 BGRA 帧写到 stdin
 vidrender-encode --width 1280 --height 720 --fps 30 --input-format raw --output out/raw.mp4
+
+# 小内核也支持音频
+vidrender-encode --width 1280 --height 720 --fps 30 --input-format raw \
+  --audio path/to/bgm.mp3 --output out/with-audio.mp4
 ```
 
 ## 合成契约
@@ -74,8 +81,9 @@ vidrender-encode --width 1280 --height 720 --fps 30 --input-format raw --output 
 
 ## 与上游的差距
 
-当前还**没有**（主架构 M2-M5）：黄金帧回归、静态帧复用、并行池、音频混流、
-chrome 后端；以及视频/音频合成、registry 块、studio 编辑器等产品层能力。
+当前还**没有**：黄金帧回归、静态帧复用、并行池（M3/M4）、chrome 后端（M5）；
+以及 `<video>` 逐帧定位、registry 块、studio 编辑器等产品层能力。
+**已有**：BGM 音频 mux（M2，单 ffmpeg 双输入 + 循环填充，见 `--audio`）。
 
 已知偏离：Windows 的 WebView2 CDP 只产出 PNG，走小内核 `image2pipe` 路径，
 **不是**主架构 §1 设想的「原始 BGRA 直输」（那是 macOS takeSnapshot 专属）。

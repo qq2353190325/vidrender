@@ -39,6 +39,12 @@ enum Command {
         /// Render only a frame range, e.g. 0-29 (inclusive, 0-based).
         #[arg(long, value_name = "START-END")]
         frames: Option<String>,
+        /// Optional audio file to mux into the output (looped to fill the film).
+        #[arg(long)]
+        audio: Option<PathBuf>,
+        /// Do not loop the audio when it is shorter than the video.
+        #[arg(long, default_value_t = false)]
+        no_loop: bool,
     },
 }
 
@@ -54,6 +60,8 @@ fn main() -> Result<()> {
             crf,
             encoder,
             frames,
+            audio,
+            no_loop,
         } => {
             let mode = match encoder.to_ascii_lowercase().as_str() {
                 "pipe" => EncoderMode::Pipe,
@@ -85,6 +93,8 @@ fn main() -> Result<()> {
                 crf,
                 encoder: mode,
                 frame_range,
+                audio,
+                loop_audio: !no_loop,
                 on_progress: None,
             })
             .context("render failed")?;

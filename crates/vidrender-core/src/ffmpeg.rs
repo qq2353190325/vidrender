@@ -55,6 +55,8 @@ pub fn build_args(spec: &FrameSpec, opts: &EncodeOptions, output: &Path) -> Vec<
         }
     }
 
+    append_audio_input(&mut args, opts);
+
     if let Some((w, h)) = opts.scale {
         args.extend(["-vf".into(), format!("scale={w}:{h}:flags=lanczos")]);
     }
@@ -66,6 +68,9 @@ pub fn build_args(spec: &FrameSpec, opts: &EncodeOptions, output: &Path) -> Vec<
         "yuv420p".into(),
         "-crf".into(),
         opts.crf.to_string(),
+    ]);
+    append_audio_output(&mut args, opts);
+    args.extend([
         "-movflags".into(),
         "+faststart".into(),
         output.to_string_lossy().into_owned(),
@@ -90,6 +95,8 @@ pub fn build_dir_args(spec: &FrameSpec, opts: &EncodeOptions, dir: &Path, output
         pattern,
     ];
 
+    append_audio_input(&mut args, opts);
+
     if let Some((w, h)) = opts.scale {
         args.extend(["-vf".into(), format!("scale={w}:{h}:flags=lanczos")]);
     }
@@ -101,12 +108,41 @@ pub fn build_dir_args(spec: &FrameSpec, opts: &EncodeOptions, dir: &Path, output
         "yuv420p".into(),
         "-crf".into(),
         opts.crf.to_string(),
+    ]);
+    append_audio_output(&mut args, opts);
+    args.extend([
         "-movflags".into(),
         "+faststart".into(),
         output.to_string_lossy().into_owned(),
     ]);
 
     args
+}
+
+/// Append the audio input (M4): `-stream_loop -1 -i <path>` when looping.
+fn append_audio_input(args: &mut Vec<String>, opts: &EncodeOptions) {
+    if let Some(path) = &opts.audio {
+        if opts.loop_audio {
+            args.extend(["-stream_loop".into(), "-1".into()]);
+        }
+        args.extend(["-i".into(), path.to_string_lossy().into_owned()]);
+    }
+}
+
+/// Append audio codec flags when an audio input was added.
+///
+/// `-shortest` is only for the looping case: with `-stream_loop -1` the audio
+/// never ends, so `-shortest` cuts at the video's end. Without looping, adding
+/// `-shortest` makes ffmpeg quit as soon as the (shorter) audio ends, closing
+/// the video stdin mid-write — so we omit it and let ffmpeg pad silence for the
+/// remainder (音稿放完就静音).
+fn append_audio_output(args: &mut Vec<String>, opts: &EncodeOptions) {
+    if opts.audio.is_some() {
+        args.extend(["-c:a".into(), "aac".into(), "-b:a".into(), "192k".into()]);
+        if opts.loop_audio {
+            args.push("-shortest".into());
+        }
+    }
 }
 
 /// Spawn ffmpeg with a piped stdin and piped stderr. stdout is discarded.
@@ -190,6 +226,7 @@ fn parse_timestamp(s: &str) -> Option<f64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::PathBuf;
 
     fn spec(input_format: InputFormat) -> FrameSpec {
         FrameSpec {
@@ -221,10 +258,46 @@ mod tests {
 
     #[test]
     fn scale_is_added_when_set() {
-        let opts = EncodeOptions { crf: 20, scale: Some((1280, 720)) };
+        let opts = EncodeOptions { crf: 20, scale: Some((1280, 720)), ..Default::default() };
         let args = build_args(&spec(InputFormat::RawVideo), &opts, Path::new("out.mp4"));
         assert!(args.iter().any(|a| a == "scale=1280:720:flags=lanczos"));
         assert!(args.iter().any(|a| a == "20"));
+    }
+
+    #[test]
+    fn audio_input_is_added_with_loop_and_codec() {
+        let opts = EncodeOptions {
+            audio: Some(PathBuf::from("bgm.wav")),
+            loop_audio: true,
+            ..Default::default()
+        };
+        let args = build_args(&spec(InputFormat::RawVideo), &opts, Path::new("out.mp4"));
+        let joined = args.join(" ");
+        assert!(joined.contains("-stream_loop -1 -i bgm.wav"), "{joined}");
+        assert!(joined.contains("-c:a aac -b:a 192k -shortest"), "{joined}");
+    }
+
+    #[test]
+    fn audio_without_loop_omits_stream_loop_and_shortest() {
+        let opts = EncodeOptions {
+            audio: Some(PathBuf::from("bgm.wav")),
+            loop_audio: false,
+            ..Default::default()
+        };
+        let args = build_args(&spec(InputFormat::Image2Pipe), &opts, Path::new("out.mp4"));
+        let joined = args.join(" ");
+        assert!(!joined.contains("stream_loop"), "{joined}");
+        assert!(!joined.contains("shortest"), "{joined}");
+        assert!(joined.contains("-i bgm.wav"), "{joined}");
+        assert!(joined.contains("-c:a aac"), "{joined}");
+    }
+
+    #[test]
+    fn no_audio_has_no_audio_flags() {
+        let args = build_args(&spec(InputFormat::RawVideo), &EncodeOptions::default(), Path::new("out.mp4"));
+        let joined = args.join(" ");
+        assert!(!joined.contains("c:a"), "{joined}");
+        assert!(!joined.contains("shortest"), "{joined}");
     }
 
     #[test]

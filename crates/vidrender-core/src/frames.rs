@@ -49,6 +49,12 @@ pub struct EncodeOptions {
     pub crf: u8,
     /// Optional output normalization when frame size != target size (Retina).
     pub scale: Option<(u32, u32)>,
+    /// Optional audio file muxed into the output (M4). ffmpeg reads the path
+    /// directly as a second input; the video still arrives on stdin.
+    pub audio: Option<PathBuf>,
+    /// Loop the audio to fill the whole video (BGM shorter than the film).
+    /// Used as `-stream_loop -1` on the audio input.
+    pub loop_audio: bool,
 }
 
 impl Default for EncodeOptions {
@@ -56,6 +62,8 @@ impl Default for EncodeOptions {
         Self {
             crf: 18,
             scale: None,
+            audio: None,
+            loop_audio: true,
         }
     }
 }
