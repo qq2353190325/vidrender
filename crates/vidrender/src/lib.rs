@@ -12,11 +12,13 @@ mod runtime;
 
 pub use capture::{input_format, SystemWebViewBackend};
 pub use composition::{resolve_composition, RenderPlan};
-pub use pipeline::{render, RenderRequest};
+pub use pipeline::{parse_frame_range, render, EncoderMode, RenderRequest};
 pub use runtime::{bridge_js, seek_script};
 
 use std::path::PathBuf;
 use std::time::Duration;
+
+use anyhow::Context;
 
 /// Raw pixels from a capture. The small kernel accepts both forms.
 #[derive(Debug, Clone)]
@@ -60,7 +62,14 @@ pub trait CaptureBackend {
         on_frame: &mut dyn FnMut(FrameBytes) -> anyhow::Result<()>,
     ) -> anyhow::Result<()> {
         for (i, t) in times.iter().enumerate() {
-            let bytes = self.capture_frame(i as u32, *t)?;
+            // A single screenshot can time out; retry once before giving up
+            // (大内核.MD §6).
+            let bytes = match self.capture_frame(i as u32, *t) {
+                Ok(b) => b,
+                Err(first) => self
+                    .capture_frame(i as u32, *t)
+                    .with_context(|| format!("frame {i} failed twice; first error: {first:#}"))?,
+            };
             on_frame(bytes)?;
         }
         Ok(())

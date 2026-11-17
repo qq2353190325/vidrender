@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
-use vidrender::render;
+use vidrender::{parse_frame_range, render, EncoderMode};
 
 #[derive(Parser)]
 #[command(name = "vid", version, about = "Render a composition to MP4 with the system WebView")]
@@ -33,6 +33,12 @@ enum Command {
         /// x264 quality (lower is better and bigger).
         #[arg(long, default_value_t = 18)]
         crf: u8,
+        /// Encoder: pipe (zero frame files, default) or dir (write PNGs first).
+        #[arg(long, default_value = "pipe", value_name = "pipe|dir")]
+        encoder: String,
+        /// Render only a frame range, e.g. 0-29 (inclusive, 0-based).
+        #[arg(long, value_name = "START-END")]
+        frames: Option<String>,
     },
 }
 
@@ -46,7 +52,18 @@ fn main() -> Result<()> {
             fps,
             duration,
             crf,
+            encoder,
+            frames,
         } => {
+            let mode = match encoder.to_ascii_lowercase().as_str() {
+                "pipe" => EncoderMode::Pipe,
+                "dir" => EncoderMode::Dir,
+                other => anyhow::bail!("unknown --encoder `{other}`, expected pipe|dir"),
+            };
+            let frame_range = match &frames {
+                Some(s) => Some(parse_frame_range(s)?),
+                None => None,
+            };
             let input = resolve_input(&input)?;
             let out = output.unwrap_or_else(|| {
                 let parent = input.parent().unwrap_or_else(|| std::path::Path::new("."));
@@ -66,6 +83,8 @@ fn main() -> Result<()> {
                 fps,
                 duration,
                 crf,
+                encoder: mode,
+                frame_range,
                 on_progress: None,
             })
             .context("render failed")?;
