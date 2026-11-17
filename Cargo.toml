@@ -1,0 +1,34 @@
+[workspace]
+resolver = "2"
+members = [
+  "crates/vidrender-core",
+  "crates/vidrender",
+  "crates/hf-core",
+  "crates/hf-server",
+  "crates/hf-encode",
+  "crates/hf-webview",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.75"
+license = "Apache-2.0"
+repository = "https://github.com/heygen-com/hyperframes"
+
+[workspace.dependencies]
+anyhow = "1"
+clap = { version = "4", features = ["derive"] }
+log = "0.4"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+hf-core = { path = "crates/hf-core" }
+hf-server = { path = "crates/hf-server" }
+hf-encode = { path = "crates/hf-encode" }
+hf-webview = { path = "crates/hf-webview" }
+vidrender-core = { path = "crates/vidrender-core" }
+
+[profile.release]
+opt-level = 3
+lto = "thin"

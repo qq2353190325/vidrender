@@ -1,0 +1,18 @@
+[package]
+name = "vidrender-core"
+description = "Small kernel: frame bytes -> ffmpeg -> MP4, no rendering dependencies"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+clap = { workspace = true }
+log = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+
+[[bin]]
+name = "vidrender-encode"
+path = "src/bin/encode.rs"
