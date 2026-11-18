@@ -25,8 +25,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DestroyWindow, ShowWindow, SW_SHOWNOACTIVATE, WINDOW_EX_STYLE, WS_POPUP,
 };
 
-use crate::runtime::{ready_script, seek_script};
-use crate::{CaptureBackend, FrameBytes};
+use vidrender_common::{ready_script, seek_script, CaptureBackend, FrameBytes};
 
 const OFFSCREEN: i32 = -32000;
 
@@ -146,7 +145,7 @@ impl SystemWebViewBackend {
     }
 
     /// Evaluate a JS expression, optionally awaiting a returned Promise.
-    fn evaluate(&self, expression: &str, await_promise: bool) -> Result<String> {
+    fn evaluate_js(&self, expression: &str, await_promise: bool) -> Result<String> {
         let params = format!(
             r#"{{"expression":{},"awaitPromise":{},"returnByValue":true}}"#,
             json_string(expression),
@@ -190,7 +189,7 @@ impl CaptureBackend for SystemWebViewBackend {
     fn wait_ready(&mut self, timeout: Duration) -> Result<()> {
         let deadline = Instant::now() + timeout;
         loop {
-            let out = self.evaluate(ready_script(), false)?;
+            let out = self.evaluate_js(ready_script(), false)?;
             if out.contains("true") {
                 return Ok(());
             }
@@ -203,7 +202,7 @@ impl CaptureBackend for SystemWebViewBackend {
 
     fn capture_frame(&mut self, _frame: u32, seconds: f64) -> Result<FrameBytes> {
         // awaitPromise is the paint barrier: the seek script resolves after two rAFs.
-        self.evaluate(&seek_script(seconds), true)
+        self.evaluate_js(&seek_script(seconds), true)
             .with_context(|| format!("seeking to {seconds}s"))?;
 
         let response = self.cdp(
@@ -213,6 +212,11 @@ impl CaptureBackend for SystemWebViewBackend {
         let payload = extract_data_field(&response)?;
         let png = base64_decode(payload)?;
         Ok(FrameBytes::Png(png))
+    }
+
+    fn evaluate(&mut self, script: &str) -> Result<()> {
+        self.evaluate_js(script, true)?;
+        Ok(())
     }
 
     fn shutdown(self) -> Result<()> {

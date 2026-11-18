@@ -2,3 +2,4 @@
 /out
 examples/*/out
 *.mp4
+!examples/*/sample.mp4

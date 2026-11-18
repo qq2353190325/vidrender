@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
-use vidrender::{parse_frame_range, render, EncoderMode};
+use vidrender::{parse_frame_range, render_webview, EncoderMode};
 
 #[derive(Parser)]
 #[command(name = "vid", version, about = "Render a composition to MP4 with the system WebView")]
@@ -83,7 +83,7 @@ fn main() -> Result<()> {
             });
 
             eprintln!("rendering {} -> {}", input.display(), out.display());
-            let path = render(vidrender::RenderRequest {
+            let path = render_webview(vidrender::RenderRequest {
                 html_path: input,
                 output: out,
                 width,

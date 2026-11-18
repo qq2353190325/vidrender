@@ -33,7 +33,7 @@ impl Server {
         let stop_flag = Arc::clone(&stop);
 
         let handle = std::thread::Builder::new()
-            .name("hf-server".into())
+            .name("vidrender-http".into())
             .spawn(move || {
                 while !stop_flag.load(Ordering::Relaxed) {
                     match listener.accept() {
@@ -89,7 +89,9 @@ fn handle_connection(mut stream: TcpStream, root: &Path) {
     if reader.read_line(&mut request_line).is_err() {
         return;
     }
-    // Consume headers; the body is irrelevant for GET.
+    // Consume headers; the body is irrelevant for GET. Keep Range so media
+    // elements can seek within a served video without downloading it whole.
+    let mut range = String::new();
     let mut header = String::new();
     while reader
         .read_line(&mut header)
@@ -98,6 +100,12 @@ fn handle_connection(mut stream: TcpStream, root: &Path) {
     {
         if header == "\r\n" || header == "\n" {
             break;
+        }
+        if header.to_ascii_lowercase().starts_with("range:") {
+            range = header
+                .split_once(':')
+                .map(|(_, value)| value.trim().to_string())
+                .unwrap_or_default();
         }
         header.clear();
     }
@@ -119,19 +127,68 @@ fn handle_connection(mut stream: TcpStream, root: &Path) {
     match std::fs::read(&target) {
         Ok(body) => {
             let mime = mime_for(&target);
-            let header = format!(
-                "HTTP/1.1 200 OK\r\nContent-Type: {mime}\r\nContent-Length: {}\r\n\
-                 Cache-Control: no-store\r\nConnection: close\r\n\r\n",
-                body.len()
-            );
-            let _ = stream.write_all(header.as_bytes());
-            let _ = stream.write_all(&body);
+            let total = body.len();
+            match parse_range(&range, total as u64) {
+                Some((start, end)) => {
+                    let slice = &body[start as usize..=end as usize];
+                    let header = format!(
+                        "HTTP/1.1 206 Partial Content\r\nContent-Type: {mime}\r\n\
+                         Accept-Ranges: bytes\r\nContent-Range: bytes {start}-{end}/{total}\r\n\
+                         Content-Length: {}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n",
+                        slice.len()
+                    );
+                    let _ = stream.write_all(header.as_bytes());
+                    let _ = stream.write_all(slice);
+                }
+                None if !range.is_empty() => {
+                    let header = format!(
+                        "HTTP/1.1 416 Range Not Satisfiable\r\nAccept-Ranges: bytes\r\n\
+                         Content-Range: bytes */{total}\r\nContent-Length: 0\r\n\
+                         Connection: close\r\n\r\n"
+                    );
+                    let _ = stream.write_all(header.as_bytes());
+                }
+                None => {
+                    let header = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: {mime}\r\n\
+                         Accept-Ranges: bytes\r\nContent-Length: {total}\r\n\
+                         Cache-Control: no-store\r\nConnection: close\r\n\r\n"
+                    );
+                    let _ = stream.write_all(header.as_bytes());
+                    let _ = stream.write_all(&body);
+                }
+            }
         }
         Err(_) => {
             let _ = write_status(&mut stream, 404, "Not Found", "not found");
         }
     }
     let _ = stream.flush();
+}
+
+/// Parse one `bytes=start[-end]` / `bytes=-suffix` Range header into an
+/// inclusive byte range. `None` means no usable range (full 200 response).
+fn parse_range(header: &str, total: u64) -> Option<(u64, u64)> {
+    if total == 0 {
+        return None;
+    }
+    let spec = header.trim().strip_prefix("bytes=")?.trim();
+    let (start, end) = spec.split_once('-')?;
+    let last = total - 1;
+    if start.is_empty() {
+        let suffix: u64 = end.parse().ok()?;
+        return (suffix > 0).then_some((total.saturating_sub(suffix), last));
+    }
+    let start: u64 = start.parse().ok()?;
+    if start > last {
+        return None;
+    }
+    let end = if end.is_empty() {
+        last
+    } else {
+        end.parse::<u64>().ok()?.min(last)
+    };
+    (start <= end).then_some((start, end))
 }
 
 fn write_status(
@@ -213,6 +270,7 @@ fn mime_for(path: &Path) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::io::Read;
 
     #[test]
     fn percent_decodes_spaces_and_unicode() {
@@ -234,5 +292,39 @@ mod tests {
             "text/javascript; charset=utf-8"
         );
         assert_eq!(mime_for(Path::new("a.webp")), "image/webp");
+    }
+
+    #[test]
+    fn parses_byte_ranges() {
+        assert_eq!(parse_range("bytes=0-99", 500), Some((0, 99)));
+        assert_eq!(parse_range("bytes=100-", 500), Some((100, 499)));
+        assert_eq!(parse_range("bytes=-100", 500), Some((400, 499)));
+        assert_eq!(parse_range("bytes=0-999", 500), Some((0, 499)));
+        assert_eq!(parse_range("bytes=500-", 500), None);
+        assert_eq!(parse_range("bytes=-0", 500), None);
+        assert_eq!(parse_range("", 500), None);
+        assert_eq!(parse_range("bytes=abc", 500), None);
+    }
+
+    #[test]
+    fn range_request_returns_partial_content() {
+        let dir = std::env::temp_dir().join(format!("vidrender-http-range-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("video.mp4");
+        std::fs::write(&file, b"0123456789").unwrap();
+
+        let server = Server::serve_dir(&dir).unwrap();
+        let mut stream = std::net::TcpStream::connect(server.addr).unwrap();
+        stream
+            .write_all(b"GET /video.mp4 HTTP/1.1\r\nHost: localhost\r\nRange: bytes=2-5\r\n\r\n")
+            .unwrap();
+        let mut response = String::new();
+        stream.read_to_string(&mut response).unwrap();
+        assert!(response.contains("206 Partial Content"), "{response}");
+        assert!(response.contains("Content-Range: bytes 2-5/10"), "{response}");
+        assert!(response.ends_with("2345"), "{response}");
+
+        drop(server);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

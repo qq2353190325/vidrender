@@ -17,6 +17,15 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 
+/// Reply to one beginFrame tick.
+#[derive(Debug, Clone)]
+pub struct BeginFrameResult {
+    /// Whether the compositor had new damage to paint.
+    pub has_damage: bool,
+    /// Base64 PNG when the tick requested a screenshot.
+    pub screenshot_base64: Option<String>,
+}
+
 /// Which engine captures the frames.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Engine {
@@ -26,9 +35,6 @@ pub enum Engine {
     /// The WebView the operating system already ships (WebView2 on Windows).
     SystemWebView,
 }
-
-#[cfg(all(windows, feature = "webview2"))]
-mod win32;
 
 mod chromium;
 
@@ -49,6 +55,36 @@ pub trait Surface {
     /// Returning means "the pixels for that timestamp are on screen"; the
     /// caller may capture immediately.
     fn seek(&mut self, seconds: f64) -> Result<()>;
+
+    /// One `HeadlessExperimental.beginFrame` tick. `screenshot` asks CDP for
+    /// the composited PNG in the reply; `no_display_updates` is used for
+    /// warm-up ticks that must not paint.
+    fn begin_frame_enable(&mut self) -> Result<()> {
+        anyhow::bail!("beginFrame is not supported by this surface")
+    }
+
+    fn begin_frame(
+        &mut self,
+        frame_time_ticks: u64,
+        interval_ms: f64,
+        no_display_updates: bool,
+        screenshot: bool,
+    ) -> Result<BeginFrameResult> {
+        let _ = (frame_time_ticks, interval_ms, no_display_updates, screenshot);
+        anyhow::bail!("beginFrame is not supported by this surface")
+    }
+
+    /// Evaluate a host-provided script, awaiting a returned Promise. Used by
+    /// the big kernel to inject its media/clip-aware seek bridge.
+    fn evaluate(&mut self, script: &str) -> Result<()> {
+        let _ = script;
+        anyhow::bail!("this surface does not support arbitrary script evaluation")
+    }
+
+    /// Seek with a host-provided script rather than [`Surface::seek`].
+    fn seek_with(&mut self, script: &str) -> Result<()> {
+        self.evaluate(script)
+    }
 
     /// Capture the current frame as a PNG.
     fn capture_png(&mut self) -> Result<Vec<u8>>;
@@ -141,19 +177,24 @@ pub fn open(engine: Engine, url: &str, width: u32, height: u32) -> Result<Box<dy
     }
 }
 
-#[cfg(all(windows, feature = "webview2"))]
-fn system_webview(url: &str, width: u32, height: u32) -> Result<Box<dyn Surface>> {
-    win32::WebView2Surface::open(url, width, height)
-        .map(|surface| Box::new(surface) as Box<dyn Surface>)
-}
-
-#[cfg(not(all(windows, feature = "webview2")))]
 fn system_webview(url: &str, width: u32, height: u32) -> Result<Box<dyn Surface>> {
     let _ = (url, width, height);
     anyhow::bail!(
-        "the system WebView backend is not available in this build; \
-         rebuild with `--features webview2` on Windows"
+        "the system WebView backend is not available in this crate; \
+         use the `vidrender` crate for system WebView capture"
     )
+}
+
+/// Path to the browser this crate would launch: explicit override, cached
+/// download, then a system Chrome/Edge. Used by the server kernel to decide
+/// whether a browser needs to be installed first.
+pub fn browser_path() -> Result<std::path::PathBuf> {
+    chromium::find_browser().map(|browser| browser.path)
+}
+
+/// Decode standard base64 (CDP screenshot payloads).
+pub fn decode_base64(input: &str) -> Result<Vec<u8>> {
+    base64_decode(input)
 }
 
 /// Where the JSON payload of a CDP screenshot response starts being the image.

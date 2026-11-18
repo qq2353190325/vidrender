@@ -5,6 +5,7 @@
 //! finish -> EncodeReport.
 
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use anyhow::{Context, Result};
 use vidrender_core::{
@@ -12,9 +13,8 @@ use vidrender_core::{
     ProgressCallback,
 };
 
-use crate::capture::input_format;
 use crate::composition::{frame_count, resolve_composition};
-use crate::{CaptureBackend, CompositionSource, FrameBytes, SystemWebViewBackend};
+use crate::{input_format, CaptureBackend, CompositionSource, FrameBytes};
 
 /// Which small-kernel encoder to use.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -101,7 +101,15 @@ impl ActiveEncoder {
 }
 
 /// Render a composition to an MP4 and return the finished path.
-pub fn render(req: RenderRequest) -> Result<PathBuf> {
+///
+/// The capture backend is supplied by the calling kernel through `make_backend`,
+/// which receives the resolved viewport and fps. This keeps the pipeline fully
+/// backend-agnostic: the WebView and Chrome kernels each build their own.
+pub fn render<B, F>(req: RenderRequest, make_backend: F) -> Result<PathBuf>
+where
+    B: CaptureBackend,
+    F: FnOnce(u32, u32, f64) -> Result<B>,
+{
     let source: CompositionSource = resolve_composition(
         &req.html_path,
         req.width,
@@ -137,6 +145,20 @@ pub fn render(req: RenderRequest) -> Result<PathBuf> {
         .map(|i| (i as f64 + 0.5) / spec.fps)
         .collect();
 
+    // M3: frames inside a declared static span reuse the previous capture.
+    let mut reuse_prev: Vec<bool> = match source.static_span {
+        Some((s, e)) => times.iter().map(|t| *t >= s && *t < e).collect(),
+        None => vec![false; times.len()],
+    };
+    // The first frame of a `--frames` range has no predecessor to reuse.
+    if let Some(first) = reuse_prev.first_mut() {
+        *first = false;
+    }
+    let reused = reuse_prev.iter().filter(|reuse| **reuse).count();
+    if reused > 0 {
+        eprintln!("static span: reusing previous frame for {reused} frames (no screenshot)");
+    }
+
     // Serve the project over loopback so ES modules / relative assets resolve.
     let root = source
         .html_path
@@ -147,15 +169,22 @@ pub fn render(req: RenderRequest) -> Result<PathBuf> {
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_else(|| "index.html".into());
-    let server = hf_server::Server::serve_dir(root)
+    let server = crate::http_server::Server::serve_dir(root)
         .with_context(|| format!("serving {}", root.display()))?;
     let url = server.url(&file_name);
 
-    // Open the platform backend.
-    let mut backend = SystemWebViewBackend::new(spec.width, spec.height, spec.fps)
-        .context("opening system WebView backend")?;
+    // Upstream-style render mode: decode videos to frames before capture and
+    // later swap hidden <img> siblings instead of seeking <video>.
+    let video_frames = crate::video_frames::prepare(&source.html_path, root, spec.fps)?;
+
+    // Open the capture backend supplied by the calling kernel.
+    let mut backend = make_backend(spec.width, spec.height, spec.fps)
+        .context("opening capture backend")?;
     backend.load(&url)?;
-    backend.wait_ready(std::time::Duration::from_secs(30))?;
+    if !video_frames.is_empty() {
+        backend.evaluate(&video_frames.injection_script())?;
+    }
+    backend.wait_ready(Duration::from_secs(30))?;
 
     // Start the small kernel's encoder.
     let opts = EncodeOptions {
@@ -184,11 +213,13 @@ pub fn render(req: RenderRequest) -> Result<PathBuf> {
 
     let write_result: Result<()> = (|| {
         let mut written = 0u64;
-        backend.capture_all(&times, &mut |frame: FrameBytes| -> Result<()> {
+        backend.capture_all(&times, &reuse_prev, &mut |frame: FrameBytes| -> Result<()> {
             let bytes = frame.into_inner();
             active.write_frame(&bytes)?;
             written += 1;
-            if written % 15 == 0 || written == expected as u64 {
+            if reuse_prev[(written - 1) as usize] {
+                eprintln!("  frame {written}/{expected} (static reuse)");
+            } else if written % 15 == 0 || written == expected as u64 {
                 eprintln!("  frame {written}/{expected}");
             }
             Ok(())

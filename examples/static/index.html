@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<title>static span smoke</title>
+<style>
+  html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background: #000; }
+  #box { position: absolute; left: 20px; top: 20px; width: 120px; height: 120px; }
+</style>
+</head>
+<body>
+  <div id="main" data-composition-id="main" data-start="0"
+       data-duration="3" data-width="320" data-height="180"
+       data-static-start="1" data-static-end="2">
+    <div id="box"></div>
+  </div>
+  <script>
+    var box = document.getElementById('box');
+    // Hold the painted state from 0.9s through 2.1s so the first reused frame
+    // (t=1.016) matches the last captured frame (t=0.983) byte for byte.
+    window.__timelines = window.__timelines || {};
+    window.__timelines['main'] = { time: function (t) {
+      var held = t >= 0.9 && t < 2.1;
+      box.style.background = held ? '#ff0000' : 'hsl(' + (t * 120) + ', 90%, 50%)';
+      box.style.transform = held ? 'translateX(0px)' : 'translateX(' + (t * 60) + 'px)';
+    } };
+  </script>
+</body>
+</html>

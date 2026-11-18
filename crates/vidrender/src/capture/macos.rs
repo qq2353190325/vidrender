@@ -18,8 +18,7 @@ use tao::{
 };
 use wry::WebViewBuilder;
 
-use crate::runtime::bridge_js;
-use crate::{CaptureBackend, FrameBytes};
+use vidrender_common::{bridge_js, seek_script, CaptureBackend, FrameBytes};
 
 type Snapshot = Arc<Mutex<Option<Vec<u8>>>>;
 
@@ -30,6 +29,8 @@ pub struct SystemWebViewBackend {
     width: u32,
     height: u32,
     fps: f64,
+    /// Stored until `capture_all` owns the WebView, then evaluated there.
+    injection: String,
 }
 
 impl SystemWebViewBackend {
@@ -39,6 +40,7 @@ impl SystemWebViewBackend {
             width,
             height,
             fps,
+            injection: String::new(),
         }
     }
 }
@@ -61,6 +63,7 @@ impl CaptureBackend for SystemWebViewBackend {
     fn capture_all(
         &mut self,
         times: &[f64],
+        reuse_prev: &[bool],
         on_frame: &mut dyn FnMut(FrameBytes) -> anyhow::Result<()>,
     ) -> Result<()> {
         use objc2::runtime::AnyObject;
@@ -72,6 +75,8 @@ impl CaptureBackend for SystemWebViewBackend {
         let (width, height, fps) = (self.width, self.height, self.fps);
         let total = times.len() as u32;
         let url = format!("file://{}", self.url);
+        let caching = reuse_prev.iter().any(|reuse| *reuse);
+        let mut cache: Option<FrameBytes> = None;
 
         let mut event_loop = EventLoop::new();
         event_loop.set_activation_policy(ActivationPolicy::Accessory);
@@ -110,15 +115,25 @@ impl CaptureBackend for SystemWebViewBackend {
             .with_initialization_script(&bridge)
             .build(&window)
             .context("building WebView")?;
+        if !self.injection.is_empty() {
+            let _ = webview.evaluate_script(&self.injection);
+        }
 
         let snapshot: Snapshot = Arc::new(Mutex::new(None));
         let start = Instant::now();
 
         for (index, seconds) in times.iter().enumerate() {
-            let seek_js = format!(
-                "(function(){{ var t={}; var l=window.__timelines||{{}}; Object.keys(l).forEach(function(k){{var x=l[k]; if(x&&typeof x.time==='function')x.time(t);}}); return true; }})()",
-                seconds
-            );
+            if index > 0 && reuse_prev.get(index).copied().unwrap_or(false) {
+                let bytes = cache
+                    .clone()
+                    .with_context(|| format!("static frame {index} has no earlier frame to reuse"))?;
+                on_frame(bytes)?;
+                continue;
+            }
+            // Shared seek bridge: timelines + media currentTime + paint barrier.
+            // Its returned Promise is ignored here (wry cannot await it); the
+            // event-loop cycles below provide the snapshot delay, as before.
+            let seek_js = seek_script(*seconds);
             let _ = webview.evaluate_script(&seek_js);
 
             // Run the loop until takeSnapshot delivers this frame's bytes.
@@ -147,7 +162,11 @@ impl CaptureBackend for SystemWebViewBackend {
                 });
 
                 if let Some(bytes) = snapshot.lock().unwrap().take() {
-                    on_frame(FrameBytes::Png(bytes))?;
+                    let frame = FrameBytes::Png(bytes);
+                    if caching {
+                        cache = Some(frame.clone());
+                    }
+                    on_frame(frame)?;
                     done = true;
                 } else if cycles > 600 {
                     anyhow::bail!("snapshot timeout at frame {index}");
@@ -160,6 +179,12 @@ impl CaptureBackend for SystemWebViewBackend {
             total,
             start.elapsed().as_secs_f64()
         );
+        Ok(())
+    }
+
+    fn evaluate(&mut self, script: &str) -> Result<()> {
+        // The WebView only exists inside capture_all; stash the script there.
+        self.injection = script.to_string();
         Ok(())
     }
 

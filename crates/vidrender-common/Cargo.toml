@@ -1,6 +1,6 @@
 [package]
-name = "hf-encode"
-description = "Pipe captured frames into FFmpeg as H.264"
+name = "vidrender-common"
+description = "Shared orchestration layer: composition, seek bridge, pipeline, loopback server"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -8,3 +8,4 @@ license.workspace = true
 
 [dependencies]
 anyhow = { workspace = true }
+vidrender-core = { workspace = true }

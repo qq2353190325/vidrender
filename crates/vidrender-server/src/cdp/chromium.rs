@@ -21,7 +21,7 @@ use anyhow::{bail, Context, Result};
 use tungstenite::stream::MaybeTlsStream;
 use tungstenite::{connect, Message, WebSocket};
 
-use crate::Surface;
+use super::{BeginFrameResult, Surface};
 
 /// Points at a browser executable and wins over every other lookup.
 pub(crate) const BROWSER_PATH_ENV: &str = "HF_BROWSER_PATH";
@@ -335,16 +335,38 @@ pub(crate) fn launch(browser: &Browser) -> Result<BrowserProcess> {
 /// `DevToolsActivePort`. `--disable-gpu` is deliberately absent: it can change
 /// how a composition composites, and the plan defers that decision until a
 /// frame proves it necessary.
+///
+/// beginFrame-only flags are added on Linux headless-shell (or with the
+/// explicit `HF_BEGIN_FRAME` opt-in). On Windows they must be stripped: without
+/// compositor ticks, `--deterministic-mode` makes `Page.captureScreenshot` hang.
 pub(crate) fn launch_args(user_data_dir: &Path) -> Vec<String> {
-    vec![
+    let mut args = vec![
         "--headless".to_string(),
         "--remote-debugging-port=0".to_string(),
         format!("--user-data-dir={}", user_data_dir.display()),
         "--no-first-run".to_string(),
         "--no-default-browser-check".to_string(),
         "--hide-scrollbars".to_string(),
-        "about:blank".to_string(),
-    ]
+    ];
+    if cfg!(target_os = "linux") || std::env::var_os("HF_BEGIN_FRAME").is_some() {
+        args.extend(
+            [
+                "--deterministic-mode",
+                "--enable-begin-frame-control",
+                "--disable-new-content-rendering-timeout",
+                "--run-all-compositor-stages-before-draw",
+                "--disable-threaded-animation",
+                "--disable-threaded-scrolling",
+                "--disable-checker-imaging",
+                "--disable-image-animation-resync",
+                "--enable-surface-synchronization",
+            ]
+            .iter()
+            .map(|flag| (*flag).to_string()),
+        );
+    }
+    args.push("about:blank".to_string());
+    args
 }
 
 fn spawn(browser: &Path, user_data_dir: &Path, log: &Path) -> Result<Child> {
@@ -545,7 +567,7 @@ fn parse_message(text: &str) -> Result<Incoming> {
     let value: serde_json::Value = serde_json::from_str(text).with_context(|| {
         format!(
             "CDP sent a message that is not JSON: {}",
-            crate::truncate(text)
+            super::truncate(text)
         )
     })?;
     if let Some(id) = value.get("id").and_then(serde_json::Value::as_u64) {
@@ -711,7 +733,13 @@ impl Surface for ChromiumSurface {
     }
 
     fn seek(&mut self, seconds: f64) -> Result<()> {
-        self.evaluate(&crate::seek_script(seconds))
+        self.evaluate(&super::seek_script(seconds))
+    }
+
+    fn evaluate(&mut self, script: &str) -> Result<()> {
+        // Delegate to the inherent Runtime.evaluate implementation rather than
+        // the trait's default (which bails).
+        ChromiumSurface::evaluate(self, script)
     }
 
     fn capture_png(&mut self) -> Result<Vec<u8>> {
@@ -723,7 +751,42 @@ impl Surface for ChromiumSurface {
             .get("data")
             .and_then(serde_json::Value::as_str)
             .context("Page.captureScreenshot returned no data")?;
-        crate::base64_decode(data)
+        super::base64_decode(data)
+    }
+
+    fn begin_frame_enable(&mut self) -> Result<()> {
+        self.cdp
+            .call("HeadlessExperimental.enable", serde_json::json!({}))?;
+        Ok(())
+    }
+
+    fn begin_frame(
+        &mut self,
+        frame_time_ticks: u64,
+        interval_ms: f64,
+        no_display_updates: bool,
+        screenshot: bool,
+    ) -> Result<BeginFrameResult> {
+        let mut params = serde_json::json!({
+            "frameTimeTicks": frame_time_ticks,
+            "interval": interval_ms,
+            "noDisplayUpdates": no_display_updates,
+        });
+        if screenshot {
+            params["screenshot"] =
+                serde_json::json!({ "format": "png", "optimizeForSpeed": true });
+        }
+        let result = self.cdp.call("HeadlessExperimental.beginFrame", params)?;
+        Ok(BeginFrameResult {
+            has_damage: result
+                .get("hasDamage")
+                .and_then(serde_json::Value::as_bool)
+                .unwrap_or(false),
+            screenshot_base64: result
+                .get("screenshotData")
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_owned),
+        })
     }
 }
 
@@ -941,6 +1004,35 @@ mod tests {
         assert!(!args.iter().any(|arg| arg.starts_with("--disable-gpu")));
     }
 
+    #[test]
+    fn beginframe_flags_are_opt_in() {
+        // Windows default: no beginFrame flags (they would hang screenshot fallback).
+        if cfg!(not(target_os = "linux")) && std::env::var_os("HF_BEGIN_FRAME").is_none() {
+            let args = launch_args(Path::new("C:\\tmp\\profile"));
+            assert!(!args.iter().any(|arg| arg == "--deterministic-mode"));
+        }
+
+        // Explicit opt-in adds the full beginFrame-only flag set, and the page
+        // argument still comes last.
+        std::env::set_var("HF_BEGIN_FRAME", "1");
+        let args = launch_args(Path::new("C:\\tmp\\profile"));
+        std::env::remove_var("HF_BEGIN_FRAME");
+        for flag in [
+            "--deterministic-mode",
+            "--enable-begin-frame-control",
+            "--disable-new-content-rendering-timeout",
+            "--run-all-compositor-stages-before-draw",
+            "--disable-threaded-animation",
+            "--disable-threaded-scrolling",
+            "--disable-checker-imaging",
+            "--disable-image-animation-resync",
+            "--enable-surface-synchronization",
+        ] {
+            assert!(args.iter().any(|arg| arg == flag), "missing {flag}");
+        }
+        assert_eq!(args.last().map(String::as_str), Some("about:blank"));
+    }
+
     fn json(text: &str) -> serde_json::Value {
         serde_json::from_str(text).expect("valid JSON")
     }
@@ -1035,7 +1127,8 @@ mod tests {
         )
         .unwrap();
 
-        let server = hf_server::Server::serve_dir(dir.path()).expect("serving the fixture");
+        let server = vidrender_common::http_server::Server::serve_dir(dir.path())
+            .expect("serving the fixture");
         let browser = find_browser().expect("a browser on this machine");
         let mut surface = ChromiumSurface::open(&browser, 320, 180).expect("opening the surface");
         surface

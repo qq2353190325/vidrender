@@ -1,6 +1,6 @@
 [package]
 name = "vidrender"
-description = "Big kernel: system WebView capture + pipeline + standalone CLI"
+description = "Big kernel: system WebView capture + standalone CLI (renderer-agnostic pipeline lives in vidrender-common)"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -9,10 +9,7 @@ license.workspace = true
 [dependencies]
 anyhow = { workspace = true }
 clap = { workspace = true }
-log = { workspace = true }
-vidrender-core = { workspace = true }
-hf-core = { workspace = true }
-hf-server = { workspace = true }
+vidrender-common = { workspace = true }
 
 [[bin]]
 name = "vid"

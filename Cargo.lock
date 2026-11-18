@@ -985,33 +985,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2304e00983f87ffb38b55b444b5e3b60a884b5d30c0fca7d82fe33449bbe55ea"
 
 [[package]]
-name = "hf-core"
-version = "0.1.0"
-
-[[package]]
-name = "hf-encode"
-version = "0.1.0"
-dependencies = [
- "anyhow",
-]
-
-[[package]]
-name = "hf-server"
-version = "0.1.0"
-
-[[package]]
-name = "hf-webview"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "hf-server",
- "serde_json",
- "tungstenite",
- "webview2-com 0.39.1",
- "windows 0.62.2",
-]
-
-[[package]]
 name = "html5ever"
 version = "0.38.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2445,18 +2418,23 @@ dependencies = [
  "base64",
  "block2",
  "clap",
- "hf-core",
- "hf-server",
- "log",
  "objc2",
  "objc2-app-kit",
  "objc2-core-foundation",
  "objc2-web-kit",
  "tao",
- "vidrender-core",
+ "vidrender-common",
  "webview2-com 0.39.1",
  "windows 0.62.2",
  "wry",
+]
+
+[[package]]
+name = "vidrender-common"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "vidrender-core",
 ]
 
 [[package]]
@@ -2468,6 +2446,17 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "vidrender-server"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "serde",
+ "serde_json",
+ "tungstenite",
+ "vidrender-common",
 ]
 
 [[package]]

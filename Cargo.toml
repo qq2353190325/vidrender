@@ -2,11 +2,9 @@
 resolver = "2"
 members = [
   "crates/vidrender-core",
+  "crates/vidrender-common",
   "crates/vidrender",
-  "crates/hf-core",
-  "crates/hf-server",
-  "crates/hf-encode",
-  "crates/hf-webview",
+  "crates/vidrender-server",
 ]
 
 [workspace.package]
@@ -23,11 +21,8 @@ log = "0.4"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"
-hf-core = { path = "crates/hf-core" }
-hf-server = { path = "crates/hf-server" }
-hf-encode = { path = "crates/hf-encode" }
-hf-webview = { path = "crates/hf-webview" }
 vidrender-core = { path = "crates/vidrender-core" }
+vidrender-common = { path = "crates/vidrender-common" }
 
 [profile.release]
 opt-level = 3

@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<title>video seek smoke</title>
+<style>
+  html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background: #000; }
+  video { width: 100%; height: 100%; object-fit: cover; display: block; }
+</style>
+</head>
+<body>
+  <div id="main" data-composition-id="main" data-start="0"
+       data-duration="3" data-width="320" data-height="180"></div>
+  <video src="sample.mp4" muted playsinline preload="auto"></video>
+  <script>
+    // Minimal __timelines stub: the render bridge needs a timeline to seek,
+    // but this composition's only motion is the video itself.
+    window.__timelines = window.__timelines || {};
+    window.__timelines['main'] = { time: function () {} };
+  </script>
+</body>
+</html>
