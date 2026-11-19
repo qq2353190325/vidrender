@@ -44,13 +44,34 @@ mod contract {
     pub fn parse(html: &str) -> Result<Composition, ParseError> {
         let tag = find_root_tag(html).ok_or(ParseError::NoRoot)?;
         let id = attr(&tag, "data-composition-id").unwrap_or_else(|| "main".to_string());
-        let width = attr_u32(&tag, "data-width").ok_or(ParseError::Missing("data-width"))?;
-        let height = attr_u32(&tag, "data-height").ok_or(ParseError::Missing("data-height"))?;
-        let duration = attr_f64(&tag, "data-duration").ok_or(ParseError::Missing("data-duration"))?;
+
+        // Defaults mirror HyperFrames' compiler (htmlCompiler.ts:2483): a missing
+        // data-width/height is portrait 1080x1920, and duration accepts either
+        // `data-duration` or the `data-composition-duration` alias. True values on
+        // the root always win; `data-resolution` on <html> is a landscape/portrait
+        // hint (see types.ts CANVAS_DIMENSIONS) for compositions that declare only
+        // the preset, as ShadowMill projects do.
+        // The resolution preset lives on <html>, not the composition root.
+        let html_tag = html
+            .find("<html")
+            .and_then(|at| html[at..].find('>').map(|end| &html[at..at + end + 1]))
+            .unwrap_or("");
+        let resolution = attr(html_tag, "data-resolution").unwrap_or_default();
+        // ShadowMill puts data-composition-duration on <html>, HyperFrames on the
+        // [data-composition-id] root. Accept both locations.
+        let html_duration = attr_f64(html_tag, "data-composition-duration");
+        let (rw, rh) = match resolution.as_str() {
+            "landscape" => (1920, 1080),
+            "portrait" => (1080, 1920),
+            _ => (1080, 1920),
+        };
+        let width = attr_u32(&tag, "data-width").unwrap_or(rw);
+        let height = attr_u32(&tag, "data-height").unwrap_or(rh);
+        let duration = attr_f64(&tag, "data-duration")
+            .or_else(|| attr_f64(&tag, "data-composition-duration"))
+            .or(html_duration)
+            .unwrap_or(0.0);
         let start = attr_f64(&tag, "data-start").unwrap_or(0.0);
-        if width == 0 || height == 0 || !(duration > 0.0) {
-            return Err(ParseError::Missing("data-width/data-height/data-duration"));
-        }
         Ok(Composition { id, width, height, duration, start })
     }
 
@@ -120,6 +141,36 @@ mod contract {
                        <div data-composition-id='main' data-width='1920' data-height='1080' data-duration='10'></div>";
             assert_eq!(parse(doc).unwrap().width, 1920);
             assert_eq!(parse("<html></html>").unwrap_err(), ParseError::NoRoot);
+        }
+
+        #[test]
+        fn defaults_to_hy_portrait_without_any_data_attributes() {
+            let c = parse(r#"<div data-composition-id="main"></div>"#).unwrap();
+            assert_eq!((c.width, c.height, c.duration), (1080, 1920, 0.0));
+        }
+
+        #[test]
+        fn data_resolution_landscape_sets_1920x1080() {
+            let doc = r#"<html data-resolution="landscape"><div data-composition-id="main"
+                           data-composition-duration="45"></div></html>"#;
+            let c = parse(doc).unwrap();
+            assert_eq!((c.width, c.height, c.duration), (1920, 1080, 45.0));
+        }
+
+        #[test]
+        fn reads_duration_from_html_tag_shadowmill_style() {
+            let doc = r#"<html lang="zh-CN" data-resolution="landscape" data-composition-duration="45">
+                           <div id="main" data-composition-id="main"></div></html>"#;
+            let c = parse(doc).unwrap();
+            assert_eq!((c.width, c.height, c.duration), (1920, 1080, 45.0));
+        }
+
+        #[test]
+        fn root_dimensions_override_resolution_hint() {
+            let doc = r#"<html data-resolution="landscape"><div data-composition-id="main"
+                           data-width="1280" data-height="720" data-duration="3"></div></html>"#;
+            let c = parse(doc).unwrap();
+            assert_eq!((c.width, c.height, c.duration), (1280, 720, 3.0));
         }
     }
 }

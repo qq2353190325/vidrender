@@ -1,0 +1,19 @@
+[package]
+name = "vidrender-http"
+description = "HTTP shell: POST /render via the Chrome headless-shell backend"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+anyhow = { workspace = true }
+clap = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+vidrender-common = { workspace = true }
+vidrender-chrome = { path = "../vidrender-chrome" }
+
+[[bin]]
+name = "vidrender-http"
+path = "src/main.rs"

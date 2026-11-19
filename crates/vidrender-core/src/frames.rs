@@ -11,6 +11,9 @@ use crate::{EncodeError, Result};
 pub enum InputFormat {
     RawVideo,
     Image2Pipe,
+    /// image2pipe fed with JPEG frames (explicit -vcodec mjpeg; autodetect
+    /// cannot classify very small flat JPEGs).
+    Image2PipeJpeg,
 }
 
 /// Pixel byte order. macOS CGImage is typically BGRA; feeding the wrong one swaps red/blue.

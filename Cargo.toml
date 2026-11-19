@@ -3,8 +3,10 @@ resolver = "2"
 members = [
   "crates/vidrender-core",
   "crates/vidrender-common",
-  "crates/vidrender",
-  "crates/vidrender-server",
+  "crates/vidrender-webview",
+  "crates/vidrender-chrome",
+  "crates/vidrender-cli",
+  "crates/vidrender-http",
 ]
 
 [workspace.package]
@@ -12,7 +14,7 @@ version = "0.1.0"
 edition = "2021"
 rust-version = "1.75"
 license = "Apache-2.0"
-repository = "https://github.com/heygen-com/hyperframes"
+repository = "https://github.com/qq2353190325/vidrender.git"
 
 [workspace.dependencies]
 anyhow = "1"

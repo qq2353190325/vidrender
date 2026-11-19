@@ -154,20 +154,23 @@ pub fn prepare(html_path: &Path, root: &Path, fps: f64) -> Result<VideoFrames> {
 
         let video_dir = dir.join(index.to_string());
         std::fs::create_dir_all(&video_dir)?;
-        let status = Command::new("ffmpeg")
-            .args([
-                "-v",
-                "error",
-                "-i",
-                &source.to_string_lossy(),
-                "-vf",
-                &format!("fps={fps}"),
-                "-start_number",
-                "0",
-                &video_dir.join("%05d.png").to_string_lossy(),
-            ])
-            .status()
-            .with_context(|| format!("extracting frames from {}", source.display()))?;
+        let status = {
+            let _t = crate::profile::Timer::new("video ffmpeg extract(each)");
+            Command::new("ffmpeg")
+                .args([
+                    "-v",
+                    "error",
+                    "-i",
+                    &source.to_string_lossy(),
+                    "-vf",
+                    &format!("fps={fps}"),
+                    "-start_number",
+                    "0",
+                    &video_dir.join("%05d.png").to_string_lossy(),
+                ])
+                .status()
+                .with_context(|| format!("extracting frames from {}", source.display()))?
+        };
         if !status.success() {
             eprintln!("  video `{src}` could not be decoded; leaving it untouched");
             continue;

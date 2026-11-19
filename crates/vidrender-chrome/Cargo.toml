@@ -1,0 +1,13 @@
+[package]
+name = "vidrender-chrome"
+description = "Chrome kernel: CDP client + headless-shell capture backend (beginFrame / screenshot)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+anyhow = { workspace = true }
+serde_json = { workspace = true }
+tungstenite = "0.30"
+vidrender-common = { workspace = true }

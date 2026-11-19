@@ -175,16 +175,27 @@ where
 
     // Upstream-style render mode: decode videos to frames before capture and
     // later swap hidden <img> siblings instead of seeking <video>.
-    let video_frames = crate::video_frames::prepare(&source.html_path, root, spec.fps)?;
+    let video_frames = {
+        let _t = crate::profile::Timer::new("prepare(video extract)");
+        crate::video_frames::prepare(&source.html_path, root, spec.fps)?
+    };
 
     // Open the capture backend supplied by the calling kernel.
-    let mut backend = make_backend(spec.width, spec.height, spec.fps)
-        .context("opening capture backend")?;
-    backend.load(&url)?;
+    let mut backend = {
+        let _t = crate::profile::Timer::new("backend open");
+        make_backend(spec.width, spec.height, spec.fps).context("opening capture backend")?
+    };
+    {
+        let _t = crate::profile::Timer::new("backend load");
+        backend.load(&url)?;
+    }
     if !video_frames.is_empty() {
         backend.evaluate(&video_frames.injection_script())?;
     }
-    backend.wait_ready(Duration::from_secs(30))?;
+    {
+        let _t = crate::profile::Timer::new("backend wait_ready");
+        backend.wait_ready(Duration::from_secs(30))?;
+    }
 
     // Start the small kernel's encoder.
     let opts = EncodeOptions {
@@ -213,6 +224,7 @@ where
 
     let write_result: Result<()> = (|| {
         let mut written = 0u64;
+        let _capture_timer = crate::profile::Timer::new("capture_all(total)");
         backend.capture_all(&times, &reuse_prev, &mut |frame: FrameBytes| -> Result<()> {
             let bytes = frame.into_inner();
             active.write_frame(&bytes)?;
@@ -239,8 +251,13 @@ where
         return Err(e);
     }
 
-    let report = active.finish()?;
+    let report = {
+        let _t = crate::profile::Timer::new("encoder finish(ffmpeg wait)");
+        active.finish()?
+    };
     backend.shutdown()?;
+
+    crate::profile::report();
 
     if report.frames_written != expected as u64 {
         anyhow::bail!(

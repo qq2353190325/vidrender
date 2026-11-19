@@ -6,12 +6,15 @@
 
 pub mod composition;
 pub mod http_server;
+pub mod options;
+pub mod profile;
 pub mod pipeline;
 pub mod runtime;
 pub mod video_frames;
 
 pub use composition::{frame_count, resolve_composition, RenderPlan};
 pub use http_server::Server;
+pub use options::{render_with, RenderOptions};
 pub use pipeline::{parse_frame_range, render, EncoderMode, RenderRequest};
 pub use runtime::{apply_frame_script, bridge_js, ready_script, seek_media_js, seek_script};
 pub use video_frames::VideoFrames;
@@ -26,7 +29,14 @@ use vidrender_core::InputFormat;
 /// Chrome CDP both emit PNG, so the small kernel's image2pipe path is used
 /// uniformly. (macOS raw-BGRA direct pipe is a follow-up optimization.)
 pub fn input_format() -> InputFormat {
-    InputFormat::Image2Pipe
+    // JPEG is the default screenshot format; the small kernel needs to know so
+    // it can pass an explicit -vcodec (image2pipe autodetect fails on tiny flat
+    // JPEGs). VIDRENDER_SHOT_FORMAT=png restores the lossless path.
+    if std::env::var("VIDRENDER_SHOT_FORMAT").as_deref() == Ok("png") {
+        InputFormat::Image2Pipe
+    } else {
+        InputFormat::Image2PipeJpeg
+    }
 }
 
 /// Raw pixels from a capture. The small kernel accepts both forms.
@@ -34,6 +44,9 @@ pub fn input_format() -> InputFormat {
 pub enum FrameBytes {
     /// PNG-encoded frame (WebView2 / CDP screenshot, `dir` mode).
     Png(Vec<u8>),
+    /// JPEG-encoded frame (default screenshot format; VIDRENDER_SHOT_FORMAT=png
+    /// opts into the lossless PNG path).
+    Jpeg(Vec<u8>),
     /// Raw BGRA pixels (macOS takeSnapshot).
     RawBgra(Vec<u8>),
 }
@@ -41,7 +54,7 @@ pub enum FrameBytes {
 impl FrameBytes {
     pub fn into_inner(self) -> Vec<u8> {
         match self {
-            FrameBytes::Png(b) | FrameBytes::RawBgra(b) => b,
+            FrameBytes::Png(b) | FrameBytes::Jpeg(b) | FrameBytes::RawBgra(b) => b,
         }
     }
 }
@@ -94,6 +107,7 @@ pub trait CaptureBackend {
                 }
                 bytes
             };
+            let _write_timer = crate::profile::Timer::new("write(ffmpeg stdin)");
             on_frame(bytes)?;
         }
         Ok(())

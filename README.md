@@ -1,11 +1,11 @@
-# hyperframes-rs
+# vidrender
 
-HyperFrames 渲染内核的 Rust 实现：**两条截图路径（系统 WebView / Chrome headless-shell）
-共用同一套编排层与编码器**。
+把 HTML composition 渲染成 MP4：**两条截图路径（系统 WebView / Chrome headless-shell）
+共用同一套编排层与编码器**。零运行时依赖、毫秒启动，面向个人开发者与 agent 本地集成。
 
-上游 [hyperframes](https://github.com/heygen-com/hyperframes) 的渲染链路是
+协议参照 [HyperFrames](https://github.com/heygen-com/hyperframes)：它的渲染链路是
 `Puppeteer 驱动 Chrome → 逐帧 seek → 截图 → FFmpeg 编码`。本项目保留这条链路的
-形状，用 Rust 重写编排层，并把抓帧做成两个可替换的内核。
+形状，用 Rust 重写编排层（producer 层），并把抓帧做成两个可替换的内核。
 
 > 状态：**M1a 小内核 + M1b WebView 内核 + M2 音频 + M5 Chrome 内核已跑通**。
 > WebView2 与 headless-shell 两条路径都已端到端验证（H.264）；BGM 循环 mux 出带 aac
@@ -19,25 +19,32 @@ HyperFrames 渲染内核的 Rust 实现：**两条截图路径（系统 WebView 
 CDP，所以**系统 WebView + 截图抓帧并不是降级方案，它和上游在 Windows 上的现有行为
 是同一条路径**。
 
-## 结构（三个内核平级 + 一个共享库，Cargo workspace）
+## 结构（内核 + 编排层 + 两个壳，Cargo workspace）
 
-三个内核都站在 `vidrender-core` 上；后端无关的编排层抽到 `vidrender-common`：
+后端无关的编排层（producer 层）是 `vidrender-common`；两个后端实现 `CaptureBackend`，
+两个壳通过 `RenderOptions` + 后端工厂调用同一条管线：
 
 ```
-        vidrender-core（纯编码，零渲染依赖）
-                    ↑
-    vidrender-common（CaptureBackend trait / render 管线 / composition 解析 /
-                      seek 桥 / 视频抽帧 / loopback 服务）
-            ↑                              ↑
-   vidrender（WebView）           vidrender-server（Chrome）
+   vidrender-cli              vidrender-http
+   (CLI: vidrender)           (HTTP: POST /render)
+            \                    /
+             \                  /
+              vidrender-common / producer 层
+              (CaptureBackend / render / RenderOptions / 解析 / seek / 抽帧)
+                        ↑              ↑
+              vidrender-webview   vidrender-chrome
+                        \              /
+                         vidrender-core（纯编码）
 ```
 
 | crate | 层 | 职责 |
 | --- | --- | --- |
 | `vidrender-core` | 小内核 | 帧字节 → FFmpeg → MP4，**无渲染依赖**；交付 `vidrender-encode`（stdin 帧、stderr JSON 进度） |
-| `vidrender-common` | 共享库 | 后端无关的编排层：`CaptureBackend` trait、`render()` 管线（后端由调用方注入）、composition 解析、seek 桥、视频抽帧、loopback 服务（含 Range 206） |
-| `vidrender` | WebView 内核 | 系统 WebView 抓帧（Windows WebView2 / macOS WKWebView）；交付独立 CLI `vid` |
-| `vidrender-server` | Chrome 内核 | CDP 客户端 + headless-shell 获取 + beginFrame/截图后端 + HTTP `POST /render` 服务 |
+| `vidrender-common` | producer 编排层 | 后端无关：`CaptureBackend` trait、`render()`/`render_with()`、`RenderOptions`、composition 解析、seek 桥、视频抽帧、loopback 服务 |
+| `vidrender-webview` | WebView 后端 | 系统 WebView 抓帧（Windows WebView2 / macOS WKWebView），`render_webview(RenderOptions)` |
+| `vidrender-chrome` | Chrome 后端 | CDP 客户端 + headless-shell + beginFrame/截图后端，`render_chrome(RenderOptions, kind)` |
+| `vidrender-cli` | CLI 壳 | 二进制 `vidrender`，`--backend webview\|chrome`（按平台默认） |
+| `vidrender-http` | HTTP 壳 | 二进制 `vidrender-http`，`POST /render`，只走 Chrome 后端 |
 
 ## 快速开始
 
@@ -45,23 +52,25 @@ CDP，所以**系统 WebView + 截图抓帧并不是降级方案，它和上游�
 cargo build --release
 cargo test --workspace
 
-# 渲染一个 composition（自动读 data-width/height/duration）
-vid render examples/hello/index.html --output out/hello.mp4
+# 渲染一个 composition（自动读 data-width/height/duration；默认按平台选后端）
+vidrender render examples/hello/index.html --output out/hello.mp4
 
 # 只渲第 0~29 帧（调试用，帧号区间含端点）
-vid render examples/hello/index.html --frames 0-29 --output out/part.mp4
+vidrender render examples/hello/index.html --frames 0-29 --output out/part.mp4
 
-# 服务器内核（Chrome 截图）：HTTP 渲染服务
-# Windows 自动 fallback 到 CDP 截图；Linux 走 beginFrame
-vidrender-server --port 8080 --max-concurrent 2
+# 显式选后端与 Chrome 内部模式
+vidrender render examples/hello/index.html --backend chrome --chrome-mode beginframe
+
+# HTTP 渲染服务（只走 Chrome；Windows 自动 fallback 到 CDP 截图）
+vidrender-http --port 8080 --max-concurrent 2
 curl -X POST http://127.0.0.1:8080/render -H 'Content-Type: application/json' \
   -d '{"input":"/abs/path/to/composition/index.html","frames":"0-29"}'
 
 # 先落盘 PNG 再编码（A/B 对比用；pipe 为零帧文件默认路径）
-vid render examples/hello/index.html --encoder dir --output out/dir.mp4
+vidrender render examples/hello/index.html --encoder dir --output out/dir.mp4
 
 # 带 BGM：音轨循环填满全片（短 BGM 自动 loop）；--no-loop 则播完静音
-vid render examples/hello/index.html --audio path/to/bgm.wav --output out/with-audio.mp4
+vidrender render examples/hello/index.html --audio path/to/bgm.wav --output out/with-audio.mp4
 
 # 小内核独立使用：外部程序生成 BGRA 帧写到 stdin
 vidrender-encode --width 1280 --height 720 --fps 30 --input-format raw --output out/raw.mp4
@@ -93,18 +102,49 @@ vidrender-encode --width 1280 --height 720 --fps 30 --input-format raw \
 本机到 GitHub 约 40 KB/s、crates.io 会断流，所以仓库内 `.cargo/config.toml`
 把依赖源指向了 rsproxy 镜像（实测 ~500 KB/s）。换到网络正常的机器上可以删掉。
 
-## 与上游的差距
+## 并行渲染（M4）
+
+整片渲染（不带 `--frames`）默认启用进程级并行，把帧段分给多个 worker 子进程，
+各自渲染后无损拼接（`-c copy`）：
+
+```bash
+vidrender render input.html --jobs 4      # 显式 4 worker（上限 8）
+vidrender render input.html --jobs 1      # 禁用并行
+vidrender render input.html               # 自动（0，默认）
+```
+
+- 自动 jobs = `min(floor(逻辑核/6), floor(总帧/250), 6)`，下限 1；日志会打印
+  `parallel: N workers (bound by cpu|frames)`。
+- **每段至少 250 帧**（实测 150 帧/worker 无收益）——显式 `--jobs 8` 在短片上也会被
+  压到 1–2 worker，避免开多进程反而更慢。
+- **只对长片有效**：实测 1350 帧加速 1.90×；600 帧以下因每段启动开销收益被吃掉。
+- 带 `--audio` 时各段静音、最后一次性 mux，避免音轨重复/拼接杂音。
+- 带 `--frames` 时自动禁用并行（该参数本身就是切段用的）。
+- HTTP 壳不加并行（请求级并发已由 `RenderGate` 处理）。
+
+## 截图格式与性能
+
+截图**默认 JPEG（q80）**——1920×1080 下 PNG 编码约 362ms/帧，JPEG 约 60ms/帧，
+默认 JPEG 让 1350 帧合成从 ~10 分钟降到 ~90 秒。ffmpeg 侧显式 `-vcodec mjpeg`
+（`image2pipe` 自动探测无法识别极小的纯色 JPEG，会导致 BrokenPipe）。
+
+- `VIDRENDER_SHOT_FORMAT=png` → 切回无损 PNG（HDR/alpha/画质敏感场景）
+- `VIDRENDER_PROFILE=1` → 打印各阶段耗时（seek / screenshot / encode 等），用于性能诊断
+
+JPEG 有损（实测相对 PNG 的 PSNR ~41.7dB）；golden 帧基准按 JPEG 生成。
+
+## 与 HyperFrames 的技术对照
 
 当前还**没有**：并行 WebView 池 / 增量重渲（M4）、Linux beginFrame 真机验证 /
 并发密度基准（M5 剩余）；以及 registry 块、studio 编辑器等产品层能力。
-**Chrome 内核已实现**：`vidrender-server` 自带 CDP 客户端与 beginFrame 后端，复用
+**Chrome 后端已实现**：`vidrender-chrome` 自带 CDP 客户端与 beginFrame 后端，复用
 同一份 seek 桥与编码管线；Windows 实测走 CDP 截图回退（h264/1280×720/3 帧，~0.7s）。
 **已有**：BGM 音频 mux（M2，单 ffmpeg 双输入 + 循环填充，见 `--audio`）；
 视频逐帧渲染按上游 render 模式处理：渲染前 FFmpeg 抽帧为 PNG，页面里换成隐藏
 `<img>` 兄弟逐帧换图，不逐帧 seek `<video>`（见 `examples/video` / `examples/clip`）；
 `.clip` 窗口可见性与媒体局部时间（`data-media-start`/`data-playback-rate`，见 `examples/clip`）；
 显式静态区间复用（`data-static-start`/`data-static-end`，见 `examples/static`）；
-黄金帧回归（PNG 基准 + 逐像素 diff，`cargo test -p vidrender --test golden_frames`；
+黄金帧回归（PNG 基准 + 逐像素 diff，`cargo test -p vidrender-webview --test golden_frames`；
 首次生成基准用 `VIDRENDER_UPDATE_GOLDEN=1`，基准只覆盖 Windows/WebView2）。
 
 已知偏离：Windows 的 WebView2 CDP 只产出 PNG，走小内核 `image2pipe` 路径，

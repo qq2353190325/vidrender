@@ -2411,22 +2411,26 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 
 [[package]]
-name = "vidrender"
+name = "vidrender-chrome"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "base64",
- "block2",
- "clap",
- "objc2",
- "objc2-app-kit",
- "objc2-core-foundation",
- "objc2-web-kit",
- "tao",
+ "serde_json",
+ "tungstenite",
  "vidrender-common",
- "webview2-com 0.39.1",
- "windows 0.62.2",
- "wry",
+]
+
+[[package]]
+name = "vidrender-cli"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "clap",
+ "serde",
+ "serde_json",
+ "vidrender-chrome",
+ "vidrender-common",
+ "vidrender-webview",
 ]
 
 [[package]]
@@ -2449,15 +2453,34 @@ dependencies = [
 ]
 
 [[package]]
-name = "vidrender-server"
+name = "vidrender-http"
 version = "0.1.0"
 dependencies = [
  "anyhow",
  "clap",
  "serde",
  "serde_json",
- "tungstenite",
+ "vidrender-chrome",
  "vidrender-common",
+]
+
+[[package]]
+name = "vidrender-webview"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "base64",
+ "block2",
+ "clap",
+ "objc2",
+ "objc2-app-kit",
+ "objc2-core-foundation",
+ "objc2-web-kit",
+ "tao",
+ "vidrender-common",
+ "webview2-com 0.39.1",
+ "windows 0.62.2",
+ "wry",
 ]
 
 [[package]]

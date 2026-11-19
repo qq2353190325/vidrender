@@ -44,9 +44,26 @@ pub fn build_args(spec: &FrameSpec, opts: &EncodeOptions, output: &Path) -> Vec<
             ]);
         }
         InputFormat::Image2Pipe => {
+            // Explicit codec (mirrors HyperFrames' streamingEncoder.ts:283):
+            // image2pipe's autodetect cannot classify very small flat JPEGs
+            // (e.g. a black frame) and ffmpeg exits before the first write.
             args.extend([
                 "-f".into(),
                 "image2pipe".into(),
+                "-vcodec".into(),
+                "png".into(),
+                "-framerate".into(),
+                spec.fps.to_string(),
+                "-i".into(),
+                "-".into(),
+            ]);
+        }
+        InputFormat::Image2PipeJpeg => {
+            args.extend([
+                "-f".into(),
+                "image2pipe".into(),
+                "-vcodec".into(),
+                "mjpeg".into(),
                 "-framerate".into(),
                 spec.fps.to_string(),
                 "-i".into(),
