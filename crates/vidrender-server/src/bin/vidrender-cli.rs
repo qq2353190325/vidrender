@@ -160,7 +160,9 @@ fn render(args: RenderArgs, json: bool) -> i32 {
             }
             0
         }
-        Err(err) => fail("render", err.to_string(), json),
+        // `{err:#}` 展开 anyhow 的整条 context 链；只打 `to_string()` 会得到
+        // 一句没用的 "render failed"，真正的原因全在 source 里。
+        Err(err) => fail("render", format!("{err:#}"), json),
     }
 }
 
