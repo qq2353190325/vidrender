@@ -78,7 +78,9 @@ fn parse_request(stream: &mut TcpStream) -> Result<(String, String, String)> {
     Ok((method, path, String::from_utf8_lossy(&body).into_owned()))
 }
 
-fn run_job(job: RenderJob) -> Result<String> {
+/// Run one render job with the Chrome backend. Shared by the HTTP service and
+/// the `vidrender-cli` one-shot binary so both shells use exactly the same code.
+pub fn run_job(job: RenderJob) -> Result<String> {
     let beginframe = match job.backend.as_deref().unwrap_or("beginframe") {
         "beginframe" => true,
         "chrome" => false,
