@@ -22,7 +22,8 @@ use windows::Win32::UI::HiDpi::{
     SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DestroyWindow, ShowWindow, SW_SHOWNOACTIVATE, WINDOW_EX_STYLE, WS_POPUP,
+    CreateWindowExW, DestroyWindow, SetLayeredWindowAttributes, ShowWindow, LWA_ALPHA,
+    SW_SHOWNOACTIVATE, WS_EX_LAYERED, WS_EX_TOOLWINDOW, WS_POPUP,
 };
 
 use vidrender_common::{ready_script, seek_script, CaptureBackend, FrameBytes};
@@ -47,9 +48,14 @@ impl SystemWebViewBackend {
         }
         let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok() };
 
+        // 宿主窗口必须保持 "shown" 才能让 WebView2 正常出帧，但绝不能被用户看见：
+        //   · WS_EX_TOOLWINDOW —— 不进任务栏 / Alt-Tab；
+        //   · WS_EX_LAYERED + alpha 0 —— 整窗（含 WebView2 子窗口）完全透明。
+        // 只靠 OFFSCREEN 坐标不够：Windows 在 DPI / 多显示器下可能把窗口夹回可见区域，
+        // 实测会看到一个黑色大窗口（2026-11-19）。
         let window = unsafe {
             CreateWindowExW(
-                WINDOW_EX_STYLE(0),
+                WS_EX_TOOLWINDOW | WS_EX_LAYERED,
                 windows::core::w!("STATIC"),
                 windows::core::w!("vidrender host"),
                 WS_POPUP,
@@ -65,6 +71,7 @@ impl SystemWebViewBackend {
         }
         .context("creating off-screen host window")?;
         unsafe {
+            let _ = SetLayeredWindowAttributes(window, Default::default(), 0, LWA_ALPHA);
             let _ = ShowWindow(window, SW_SHOWNOACTIVATE);
         }
 
