@@ -52,12 +52,6 @@ enum Command {
         /// Render only a frame range, e.g. 0-29 (inclusive, 0-based).
         #[arg(long, value_name = "START-END")]
         frames: Option<String>,
-        /// Optional audio file to mux into the output (looped to fill the film).
-        #[arg(long)]
-        audio: Option<String>,
-        /// Do not loop the audio when it is shorter than the video.
-        #[arg(long, default_value_t = false)]
-        no_loop: bool,
         /// Capture backend: webview (system WebView) or chrome (headless-shell).
         #[arg(long, value_name = "webview|chrome")]
         backend: Option<String>,
@@ -104,8 +98,6 @@ fn main() {
             crf,
             encoder,
             frames,
-            audio,
-            no_loop,
             backend,
             chrome_mode,
             json,
@@ -120,8 +112,6 @@ fn main() {
             crf,
             encoder,
             frames,
-            audio,
-            no_loop,
             backend,
             chrome_mode,
             jobs,
@@ -140,8 +130,6 @@ struct RenderArgs {
     crf: u8,
     encoder: String,
     frames: Option<String>,
-    audio: Option<String>,
-    no_loop: bool,
     backend: Option<String>,
     chrome_mode: String,
     jobs: usize,
@@ -208,10 +196,8 @@ fn run(args: &RenderArgs) -> Result<String> {
             fps: args.fps,
             duration: args.duration,
             frames: None,
-            audio: args.audio.as_ref().map(PathBuf::from),
             crf: args.crf,
             encoder,
-            loop_audio: !args.no_loop,
         };
         let request = probe.clone().into_request()?;
         let total = parallel::total_frames(
@@ -227,6 +213,7 @@ fn run(args: &RenderArgs) -> Result<String> {
             eprintln!("parallel: {workers} workers (bound by {bound}), {total} frames in {} segments", segments.len());
             let job = parallel::ParallelJob {
                 input: &args.input,
+                composition: request.html_path.clone(),
                 width: args.width,
                 height: args.height,
                 fps: args.fps,
@@ -235,8 +222,6 @@ fn run(args: &RenderArgs) -> Result<String> {
                 encoder: &args.encoder,
                 backend,
                 chrome_mode: &args.chrome_mode,
-                audio: args.audio.as_deref(),
-                loop_audio: !args.no_loop,
             };
             let path = parallel::render_parallel(&job, &segments, &request.output)?;
             return Ok(path.to_string_lossy().into_owned());
@@ -251,10 +236,8 @@ fn run(args: &RenderArgs) -> Result<String> {
         fps: args.fps,
         duration: args.duration,
         frames: args.frames.clone(),
-        audio: args.audio.as_ref().map(PathBuf::from),
         crf: args.crf,
         encoder,
-        loop_audio: !args.no_loop,
     };
 
     let path = match backend {

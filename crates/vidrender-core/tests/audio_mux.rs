@@ -5,7 +5,7 @@
 use std::path::PathBuf;
 use std::process::Command;
 
-use vidrender_core::{EncodeOptions, Encoder, FrameSpec, InputFormat, PipeEncoder};
+use vidrender_core::{AudioTrack, EncodeOptions, Encoder, FrameSpec, InputFormat, PipeEncoder};
 
 const W: u32 = 128;
 const H: u32 = 72;
@@ -72,8 +72,19 @@ fn looped_audio_fills_the_whole_film() {
     assert!(gen.status.success(), "wav generation failed");
 
     let opts = EncodeOptions {
-        audio: Some(wav),
-        loop_audio: true,
+        tracks: vec![AudioTrack {
+            path: wav,
+            start: 0.0,
+            end: 0.0,
+            media_start: 0.0,
+            rate: 1.0,
+            looped: true,
+            volume: 1.0,
+            fade_in: 0.0,
+            fade_out: 0.0,
+            from_video: false,
+        }],
+        duration: FRAMES as f64 / FPS as f64, // 3s
         ..Default::default()
     };
     let mut enc = PipeEncoder::new(opts, None);
@@ -110,8 +121,19 @@ fn no_loop_audio_does_not_break_the_video_pipe() {
     assert!(gen.status.success());
 
     let opts = EncodeOptions {
-        audio: Some(wav),
-        loop_audio: false,
+        tracks: vec![AudioTrack {
+            path: wav,
+            start: 0.0,
+            end: 0.0,
+            media_start: 0.0,
+            rate: 1.0,
+            looped: false,
+            volume: 1.0,
+            fade_in: 0.0,
+            fade_out: 0.0,
+            from_video: false,
+        }],
+        duration: FRAMES as f64 / FPS as f64, // 3s
         ..Default::default()
     };
     let mut enc = PipeEncoder::new(opts, None);

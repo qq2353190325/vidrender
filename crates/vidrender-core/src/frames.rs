@@ -45,6 +45,37 @@ impl std::str::FromStr for PixFmt {
     }
 }
 
+/// One audio track from the composition's `<audio>` element (multi-track layer 1).
+///
+/// Semantics mirror HyperFrames' audioMixer.ts (data-start / data-end /
+/// data-media-start / data-playback-rate / loop), restricted to numeric starts.
+#[derive(Debug, Clone)]
+pub struct AudioTrack {
+    /// Source audio file (resolved against the composition directory).
+    pub path: PathBuf,
+    /// Timeline start in seconds (`data-start`, default 0).
+    pub start: f64,
+    /// Timeline end in seconds (`data-end` or `data-start`+`data-duration`).
+    /// 0 means "film duration" (filled in by the encoder).
+    pub end: f64,
+    /// Offset into the source file (`data-media-start`, default 0).
+    pub media_start: f64,
+    /// Playback rate (`data-playback-rate`, default 1). Clamped to 0.5..=2.0.
+    pub rate: f64,
+    /// Loop the source to fill the track window (`loop` attribute).
+    pub looped: bool,
+    /// Linear gain (`data-volume`, default 1.0).
+    pub volume: f64,
+    /// Fade-in seconds (`data-fade-in`, default 0).
+    pub fade_in: f64,
+    /// Fade-out seconds (`data-fade-out`, default 0).
+    pub fade_out: f64,
+    /// True when this track comes from `<video data-has-audio>`: the source is
+    /// a video file, so audio is extracted with filter-side timestamp trim
+    /// (input-side -ss can snap to a keyframe, see HY extractAudioSegment).
+    pub from_video: bool,
+}
+
 /// Settings that affect the picture but are not part of the frame stream itself.
 #[derive(Debug, Clone)]
 pub struct EncodeOptions {
@@ -52,12 +83,12 @@ pub struct EncodeOptions {
     pub crf: u8,
     /// Optional output normalization when frame size != target size (Retina).
     pub scale: Option<(u32, u32)>,
-    /// Optional audio file muxed into the output (M4). ffmpeg reads the path
-    /// directly as a second input; the video still arrives on stdin.
-    pub audio: Option<PathBuf>,
-    /// Loop the audio to fill the whole video (BGM shorter than the film).
-    /// Used as `-stream_loop -1` on the audio input.
-    pub loop_audio: bool,
+    /// Audio tracks to mix into the output, parsed from the composition's
+    /// `<audio>` elements. Empty means a silent film.
+    pub tracks: Vec<AudioTrack>,
+    /// Total film duration in seconds (frame_count / fps). Used to pad/trim the
+    /// mixed audio to exactly the video length.
+    pub duration: f64,
 }
 
 impl Default for EncodeOptions {
@@ -65,8 +96,8 @@ impl Default for EncodeOptions {
         Self {
             crf: 18,
             scale: None,
-            audio: None,
-            loop_audio: true,
+            tracks: Vec::new(),
+            duration: 0.0,
         }
     }
 }

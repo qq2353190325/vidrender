@@ -13,9 +13,10 @@ mod frames;
 
 pub use composition::{parse, CompositionInfo};
 pub use encoder::{Encoder, FramesDirEncoder, PipeEncoder};
-pub use ffmpeg::ProgressCallback;
+pub use ffmpeg::{build_audio_mix_args, ProgressCallback};
 pub use frames::{
-    validate, EncodeOptions, EncodeReport, FrameSpec, InputFormat, PixFmt, ProgressEvent,
+    validate, AudioTrack, EncodeOptions, EncodeReport, FrameSpec, InputFormat, PixFmt,
+    ProgressEvent,
 };
 
 /// All errors this crate can produce.

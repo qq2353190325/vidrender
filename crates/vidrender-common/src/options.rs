@@ -21,10 +21,8 @@ pub struct RenderOptions {
     pub duration: Option<f64>,
     /// Inclusive frame range string, e.g. `0-29`.
     pub frames: Option<String>,
-    pub audio: Option<PathBuf>,
     pub crf: u8,
     pub encoder: EncoderMode,
-    pub loop_audio: bool,
 }
 
 impl RenderOptions {
@@ -58,8 +56,7 @@ impl RenderOptions {
             crf: self.crf,
             encoder: self.encoder,
             frame_range,
-            audio: self.audio,
-            loop_audio: self.loop_audio,
+            tracks: Vec::new(),
             on_progress: None,
         })
     }
@@ -112,10 +109,8 @@ mod tests {
             fps: None,
             duration: None,
             frames: None,
-            audio: None,
             crf: 18,
             encoder: EncoderMode::Pipe,
-            loop_audio: true,
         }
     }
 

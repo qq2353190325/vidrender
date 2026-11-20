@@ -117,6 +117,9 @@ fn resolve_input(path: &Path) -> Result<PathBuf> {
 #[derive(Clone, Debug)]
 pub struct ParallelJob<'a> {
     pub input: &'a str,
+    /// Composition HTML path, used to parse <audio> tracks for the single
+    /// post-concat audio mix (workers render video only).
+    pub composition: PathBuf,
     pub width: Option<u32>,
     pub height: Option<u32>,
     pub fps: Option<f64>,
@@ -125,8 +128,6 @@ pub struct ParallelJob<'a> {
     pub encoder: &'a str,
     pub backend: &'a str,
     pub chrome_mode: &'a str,
-    pub audio: Option<&'a str>,
-    pub loop_audio: bool,
 }
 
 /// Run a render in parallel across `segments`: spawn one child process per
@@ -253,8 +254,16 @@ pub fn render_parallel(job: &ParallelJob, segments: &[Segment], final_output: &P
         std::fs::write(&concat_list, list_text.as_bytes())
             .with_context(|| format!("writing {}", concat_list.display()))?;
 
-        // With audio, concat into a temp silent file first, then mux once.
-        let silent = if job.audio.is_some() {
+        // 4. Parse <audio> tracks from the composition. Workers rendered video
+        // only, so we mix the full soundtrack ONCE here and mux it after concat.
+        let html = std::fs::read_to_string(&job.composition)
+            .with_context(|| format!("reading {} for audio tracks", job.composition.display()))?;
+        let base = job.composition.parent().unwrap_or_else(|| Path::new("."));
+        let tracks = vidrender_common::parse_audio_tracks(&html, base);
+        let has_audio = !tracks.is_empty();
+
+        // Video concat: into a temp file when audio must be muxed afterwards.
+        let silent = if has_audio {
             work_dir.join("silent.mp4")
         } else {
             final_output.to_path_buf()
@@ -271,25 +280,31 @@ pub fn render_parallel(job: &ParallelJob, segments: &[Segment], final_output: &P
             bail!("ffmpeg concat failed");
         }
 
-        // 4. Mux audio once, reusing the small kernel's M2 flags.
-        if let Some(audio) = job.audio {
-            let mut cmd = Command::new("ffmpeg");
-            // Input options must precede each -i; output options come last.
-            cmd.args(["-v", "error", "-y", "-i"])
-                .arg(&silent);
-            if job.loop_audio {
-                // -stream_loop is an INPUT option: it belongs immediately
-                // before the audio -i, never after a codec/output flag.
-                cmd.args(["-stream_loop", "-1"]);
+        if has_audio {
+            let film_duration = segments.last().map(|s| (s.end + 1) as f64)
+                .unwrap_or(0.0) / job.fps.unwrap_or(30.0);
+            // a) mix tracks into a standalone AAC (multi-track amix graph).
+            let mixed = work_dir.join("mixed.m4a");
+            let mix_args = vidrender_core::build_audio_mix_args(&tracks, film_duration, &mixed);
+            let status = Command::new("ffmpeg")
+                .args(&mix_args)
+                .stderr(Stdio::inherit())
+                .status()
+                .context("running ffmpeg audio mix")?;
+            if !status.success() {
+                bail!("ffmpeg audio mix failed");
             }
-            cmd.args(["-i", audio])
-                // All output options after both inputs.
-                .args(["-c:v", "copy", "-c:a", "aac"]);
-            if job.loop_audio {
-                cmd.arg("-shortest");
-            }
-            cmd.arg(final_output).stderr(Stdio::inherit());
-            let status = cmd.status().context("running ffmpeg audio mux")?;
+            // b) mux the mixed audio with the silent video (stream copy video).
+            let status = Command::new("ffmpeg")
+                .args(["-v", "error", "-y", "-i"])
+                .arg(&silent)
+                .args(["-i"])
+                .arg(&mixed)
+                .args(["-c:v", "copy", "-c:a", "aac", "-shortest"])
+                .arg(final_output)
+                .stderr(Stdio::inherit())
+                .status()
+                .context("running ffmpeg audio mux")?;
             if !status.success() {
                 bail!("ffmpeg audio mux failed");
             }

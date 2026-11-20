@@ -4,6 +4,7 @@
 //! and the render pipeline are backend-agnostic. Both the WebView kernel and
 //! the Chrome kernel build on this plus `vidrender-core`.
 
+pub mod audio_tracks;
 pub mod composition;
 pub mod http_server;
 pub mod options;
@@ -12,6 +13,7 @@ pub mod pipeline;
 pub mod runtime;
 pub mod video_frames;
 
+pub use audio_tracks::parse_audio_tracks;
 pub use composition::{frame_count, resolve_composition, RenderPlan};
 pub use http_server::Server;
 pub use options::{render_with, RenderOptions};

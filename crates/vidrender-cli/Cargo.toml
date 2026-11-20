@@ -12,6 +12,7 @@ clap = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 vidrender-common = { workspace = true }
+vidrender-core = { workspace = true }
 vidrender-chrome = { path = "../vidrender-chrome" }
 vidrender-webview = { path = "../vidrender-webview" }
 

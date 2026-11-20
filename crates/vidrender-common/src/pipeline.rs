@@ -9,8 +9,8 @@ use std::time::Duration;
 
 use anyhow::{Context, Result};
 use vidrender_core::{
-    validate, EncodeOptions, EncodeReport, Encoder, FrameSpec, FramesDirEncoder, PipeEncoder,
-    ProgressCallback,
+    validate, AudioTrack, EncodeOptions, EncodeReport, Encoder, FrameSpec, FramesDirEncoder,
+    PipeEncoder, ProgressCallback,
 };
 
 use crate::composition::{frame_count, resolve_composition};
@@ -38,9 +38,8 @@ pub struct RenderRequest {
     pub encoder: EncoderMode,
     /// Inclusive frame index range `START-END`; `None` renders the whole plan.
     pub frame_range: Option<(u32, u32)>,
-    /// Optional audio file to mux (looped to fill the film by default).
-    pub audio: Option<PathBuf>,
-    pub loop_audio: bool,
+    /// Audio tracks parsed from the composition's `<audio>` elements.
+    pub tracks: Vec<AudioTrack>,
     pub on_progress: Option<ProgressCallback>,
 }
 
@@ -197,12 +196,28 @@ where
         backend.wait_ready(Duration::from_secs(30))?;
     }
 
+    // Audio tracks come from the composition's <audio> elements. In a parallel
+    // worker (VIDRENDER_WORKER=1) we render video only — the parent mixes audio
+    // once after concat (see parallel.rs), avoiding N duplicated soundtracks.
+    let mut tracks = {
+        let html = std::fs::read_to_string(&req.html_path)
+            .with_context(|| format!("reading {} for audio tracks", req.html_path.display()))?;
+        let root = req.html_path.parent().unwrap_or_else(|| Path::new("."));
+        crate::parse_audio_tracks(&html, root)
+    };
+    if !req.tracks.is_empty() {
+        // Caller-supplied tracks (e.g. tests) override HTML parsing.
+        tracks = req.tracks.clone();
+    }
+    if std::env::var_os("VIDRENDER_WORKER").is_some() {
+        tracks.clear();
+    }
     // Start the small kernel's encoder.
     let opts = EncodeOptions {
         crf: req.crf,
         scale: None,
-        audio: req.audio.clone(),
-        loop_audio: req.loop_audio,
+        tracks,
+        duration: expected as f64 / spec.fps,
     };
     let mut active = match req.encoder {
         EncoderMode::Pipe => ActiveEncoder::Pipe(PipeEncoder::new(opts, req.on_progress.clone())),

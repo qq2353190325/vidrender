@@ -12,7 +12,7 @@ use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::sync::Arc;
 
-use crate::frames::{EncodeOptions, FrameSpec, InputFormat, ProgressEvent};
+use crate::frames::{AudioTrack, EncodeOptions, FrameSpec, InputFormat, ProgressEvent};
 use crate::{EncodeError, Result};
 
 /// Callback invoked for each parsed progress event. Kept as Arc so it can be
@@ -72,7 +72,7 @@ pub fn build_args(spec: &FrameSpec, opts: &EncodeOptions, output: &Path) -> Vec<
         }
     }
 
-    append_audio_input(&mut args, opts);
+    let audio_inputs_start = append_audio_inputs(&mut args, &opts.tracks, 1);
 
     if let Some((w, h)) = opts.scale {
         args.extend(["-vf".into(), format!("scale={w}:{h}:flags=lanczos")]);
@@ -86,7 +86,7 @@ pub fn build_args(spec: &FrameSpec, opts: &EncodeOptions, output: &Path) -> Vec<
         "-crf".into(),
         opts.crf.to_string(),
     ]);
-    append_audio_output(&mut args, opts);
+    append_audio_output(&mut args, &opts.tracks, opts.duration, audio_inputs_start, true);
     args.extend([
         "-movflags".into(),
         "+faststart".into(),
@@ -112,7 +112,7 @@ pub fn build_dir_args(spec: &FrameSpec, opts: &EncodeOptions, dir: &Path, output
         pattern,
     ];
 
-    append_audio_input(&mut args, opts);
+    let audio_inputs_start = append_audio_inputs(&mut args, &opts.tracks, 1);
 
     if let Some((w, h)) = opts.scale {
         args.extend(["-vf".into(), format!("scale={w}:{h}:flags=lanczos")]);
@@ -126,7 +126,7 @@ pub fn build_dir_args(spec: &FrameSpec, opts: &EncodeOptions, dir: &Path, output
         "-crf".into(),
         opts.crf.to_string(),
     ]);
-    append_audio_output(&mut args, opts);
+    append_audio_output(&mut args, &opts.tracks, opts.duration, audio_inputs_start, true);
     args.extend([
         "-movflags".into(),
         "+faststart".into(),
@@ -136,30 +136,127 @@ pub fn build_dir_args(spec: &FrameSpec, opts: &EncodeOptions, dir: &Path, output
     args
 }
 
-/// Append the audio input (M4): `-stream_loop -1 -i <path>` when looping.
-fn append_audio_input(args: &mut Vec<String>, opts: &EncodeOptions) {
-    if let Some(path) = &opts.audio {
-        if opts.loop_audio {
+/// Append one audio input per track. `first_index` is the ffmpeg input index
+/// of the first track: 1 when a video input occupies index 0, 0 for an
+/// audio-only mix command.
+fn append_audio_inputs(args: &mut Vec<String>, tracks: &[AudioTrack], first_index: usize) -> usize {
+    for track in tracks {
+        if track.looped {
             args.extend(["-stream_loop".into(), "-1".into()]);
         }
-        args.extend(["-i".into(), path.to_string_lossy().into_owned()]);
+        // Audio files: input-side -ss/-t is exact and fast. Video files:
+        // input-side -ss can snap to a keyframe (HY extractAudioSegment's
+        // reason for filter-side trim), so leave the whole stream to the
+        // filtergraph which trims by timestamp.
+        if !track.from_video {
+            if track.media_start > 0.0 {
+                args.extend(["-ss".into(), format!("{:.6}", track.media_start)]);
+            }
+            let window = track_window(track);
+            if window > 0.0 {
+                args.extend(["-t".into(), format!("{:.6}", window)]);
+            }
+        }
+        args.extend(["-i".into(), track.path.to_string_lossy().into_owned()]);
     }
+    first_index
 }
 
-/// Append audio codec flags when an audio input was added.
+/// Window length of a track (end - start), or 0 when it means "film duration"
+/// (resolved by the caller via `end`/`duration`).
+fn track_window(track: &AudioTrack) -> f64 {
+    if track.end > track.start { track.end - track.start } else { 0.0 }
+}
+
+/// Append the multi-track mix graph plus audio codec flags.
 ///
-/// `-shortest` is only for the looping case: with `-stream_loop -1` the audio
-/// never ends, so `-shortest` cuts at the video's end. Without looping, adding
-/// `-shortest` makes ffmpeg quit as soon as the (shorter) audio ends, closing
-/// the video stdin mid-write — so we omit it and let ffmpeg pad silence for the
-/// remainder (音稿放完就静音).
-fn append_audio_output(args: &mut Vec<String>, opts: &EncodeOptions) {
-    if opts.audio.is_some() {
-        args.extend(["-c:a".into(), "aac".into(), "-b:a".into(), "192k".into()]);
-        if opts.loop_audio {
-            args.push("-shortest".into());
-        }
+/// Each track: `adelay` to its timeline start, `atempo` for playback rate.
+/// All tracks are mixed with `amix`, then padded/trimmed to the exact film
+/// duration (mirrors HyperFrames' `apad,asetpts,atrim` delivery shape).
+fn append_audio_output(
+    args: &mut Vec<String>,
+    tracks: &[AudioTrack],
+    duration: f64,
+    first_audio_idx: usize,
+    include_video_map: bool,
+) {
+    if tracks.is_empty() {
+        return;
     }
+    let mut graph = String::new();
+    let mut labels = Vec::new();
+    for (i, track) in tracks.iter().enumerate() {
+        let input = first_audio_idx + i;
+        let out = format!("[a{i}]");
+        let window = {
+            let w = track_window(track);
+            if w > 0.0 { w } else { duration }
+        };
+        let mut chain = format!("[{input}:a]");
+        // Video-sourced audio: trim by timestamp, not input seek, so a
+        // keyframe snap cannot shift the audio (HY extractAudioSegment).
+        if track.from_video {
+            let start = track.media_start;
+            let end = start + window.max(0.0);
+            chain.push_str(&format!(
+                "atrim=start={start:.6}:end={end:.6},asetpts=PTS-STARTPTS,aresample=async=1:first_pts=0,"
+            ));
+        }
+        let rate = track.rate.clamp(0.5, 2.0);
+        chain.push_str(&format!("atempo={rate}"));
+        // Linear gain (data-volume).
+        if (track.volume - 1.0).abs() > f64::EPSILON {
+            chain.push_str(&format!(",volume={:.6}", track.volume.max(0.0)));
+        }
+        // Clip-edge fades (data-fade-in / data-fade-out), clamped to window.
+        let fade_in = track.fade_in.max(0.0).min(window);
+        if fade_in > 0.0 {
+            chain.push_str(&format!(",afade=t=in:st=0:d={fade_in:.6}"));
+        }
+        let fade_out = track.fade_out.max(0.0).min(window);
+        if fade_out > 0.0 {
+            chain.push_str(&format!(
+                ",afade=t=out:st={:.6}:d={fade_out:.6}",
+                (window - fade_out).max(0.0)
+            ));
+        }
+        // Timeline placement after all sample-domain effects.
+        let delay_ms = (track.start * 1000.0).round() as i64;
+        if delay_ms > 0 {
+            chain.push_str(&format!(",adelay={delay_ms}|{delay_ms}"));
+        }
+        chain.push_str(&format!("{out};"));
+        graph.push_str(&chain);
+        labels.push(out);
+    }
+    graph.push_str(&format!(
+        "{}amix=inputs={}:dropout_transition=0[mixed];",
+        labels.join(""),
+        tracks.len()
+    ));
+    if duration > 0.0 {
+        graph.push_str(&format!(
+            "[mixed]apad,asetpts=N/SR/TB,atrim=0:{duration:.6}[out]"
+        ));
+    } else {
+        graph.push_str("[mixed]apad,asetpts=N/SR/TB[out]");
+    }
+    args.extend(["-filter_complex".into(), graph]);
+    if include_video_map {
+        args.extend(["-map".into(), "0:v".into()]);
+    }
+    args.extend(["-map".into(), "[out]".into()]);
+    args.extend(["-c:a".into(), "aac".into(), "-b:a".into(), "192k".into()]);
+}
+
+/// Build an audio-only mix command: produces a standalone AAC file from the
+/// tracks, used by the parallel path to mux audio once after video concat.
+pub fn build_audio_mix_args(tracks: &[AudioTrack], duration: f64, output: &Path) -> Vec<String> {
+    let mut args: Vec<String> = vec!["-hide_banner".into(), "-nostdin".into(), "-y".into()];
+    let first = append_audio_inputs(&mut args, tracks, 0);
+    append_audio_output(&mut args, tracks, duration, first, false);
+    args.push(output.to_string_lossy().into_owned());
+    args
 }
 
 /// Spawn ffmpeg with a piped stdin and piped stderr. stdout is discarded.
@@ -281,32 +378,91 @@ mod tests {
         assert!(args.iter().any(|a| a == "20"));
     }
 
+    fn track(path: &str, start: f64, end: f64, looped: bool) -> AudioTrack {
+        AudioTrack {
+            path: PathBuf::from(path),
+            start,
+            end,
+            media_start: 0.0,
+            rate: 1.0,
+            looped,
+            volume: 1.0,
+            fade_in: 0.0,
+            fade_out: 0.0,
+            from_video: false,
+        }
+    }
+
     #[test]
-    fn audio_input_is_added_with_loop_and_codec() {
+    fn single_track_with_loop_and_codec() {
         let opts = EncodeOptions {
-            audio: Some(PathBuf::from("bgm.wav")),
-            loop_audio: true,
+            tracks: vec![track("bgm.wav", 0.0, 45.0, true)],
+            duration: 45.0,
             ..Default::default()
         };
         let args = build_args(&spec(InputFormat::RawVideo), &opts, Path::new("out.mp4"));
         let joined = args.join(" ");
-        assert!(joined.contains("-stream_loop -1 -i bgm.wav"), "{joined}");
-        assert!(joined.contains("-c:a aac -b:a 192k -shortest"), "{joined}");
+        assert!(joined.contains("-stream_loop -1"), "{joined}");
+        assert!(joined.contains("-i bgm.wav"), "{joined}");
+        assert!(joined.contains("-filter_complex"), "{joined}");
+        assert!(joined.contains("amix=inputs=1"), "{joined}");
+        assert!(joined.contains("atrim=0:45.000000"), "{joined}");
+        assert!(joined.contains("-c:a aac -b:a 192k"), "{joined}");
+        assert!(!joined.contains("-shortest"), "{joined}");
     }
 
     #[test]
-    fn audio_without_loop_omits_stream_loop_and_shortest() {
+    fn two_tracks_mixed_with_timing() {
+        let mut t1 = track("a.wav", 2.0, 5.0, false);
+        t1.media_start = 1.0;
+        t1.rate = 1.5;
         let opts = EncodeOptions {
-            audio: Some(PathBuf::from("bgm.wav")),
-            loop_audio: false,
+            tracks: vec![t1, track("b.wav", 0.0, 3.0, false)],
+            duration: 10.0,
             ..Default::default()
         };
         let args = build_args(&spec(InputFormat::Image2Pipe), &opts, Path::new("out.mp4"));
         let joined = args.join(" ");
-        assert!(!joined.contains("stream_loop"), "{joined}");
-        assert!(!joined.contains("shortest"), "{joined}");
-        assert!(joined.contains("-i bgm.wav"), "{joined}");
-        assert!(joined.contains("-c:a aac"), "{joined}");
+        assert!(joined.contains("-ss 1.000000 -t 3.000000 -i a.wav"), "{joined}");
+        assert!(joined.contains("atempo=1.5"), "{joined}");
+        assert!(joined.contains("adelay=2000|2000"), "{joined}");
+        assert!(joined.contains("[a0][a1]amix=inputs=2"), "{joined}");
+        assert!(joined.contains("atrim=0:10.000000"), "{joined}");
+    }
+
+    #[test]
+    fn volume_and_fades_in_filtergraph() {
+        let mut t = track("a.wav", 0.0, 4.0, false);
+        t.volume = 0.5;
+        t.fade_in = 0.5;
+        t.fade_out = 1.0;
+        let args = build_audio_mix_args(&[t], 4.0, Path::new("a.m4a"));
+        let joined = args.join(" ");
+        assert!(joined.contains("volume=0.500000"), "{joined}");
+        assert!(joined.contains("afade=t=in:st=0:d=0.500000"), "{joined}");
+        assert!(joined.contains("afade=t=out:st=3.000000:d=1.000000"), "{joined}");
+    }
+
+    #[test]
+    fn video_track_uses_filter_side_trim() {
+        let mut t = track("clip.mp4", 2.0, 5.0, false);
+        t.from_video = true;
+        t.media_start = 1.0;
+        let args = build_audio_mix_args(&[t], 10.0, Path::new("a.m4a"));
+        let joined = args.join(" ");
+        assert!(joined.contains("atrim=start=1.000000:end=4.000000"), "{joined}");
+        assert!(joined.contains("asetpts=PTS-STARTPTS,aresample=async=1:first_pts=0"), "{joined}");
+        // Video tracks must NOT use input-side seek.
+        assert!(!joined.contains("-ss 1.000000"), "{joined}");
+    }
+
+    #[test]
+    fn audio_only_mix_has_no_video_map() {
+        let args = build_audio_mix_args(&[track("a.wav", 0.0, 5.0, false)], 5.0, Path::new("a.mp4"));
+        let joined = args.join(" ");
+        assert!(joined.contains("amix=inputs=1"), "{joined}");
+        assert!(!joined.contains("--map") && !joined.contains("0:v"), "{joined}");
+        assert!(joined.ends_with("a.mp4"), "{joined}");
     }
 
     #[test]

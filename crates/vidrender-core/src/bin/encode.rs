@@ -10,8 +10,8 @@ use std::sync::Arc;
 
 use clap::Parser;
 use vidrender_core::{
-    validate, EncodeError, EncodeOptions, Encoder, FrameSpec, InputFormat, PipeEncoder, PixFmt,
-    ProgressCallback, ProgressEvent,
+    validate, AudioTrack, EncodeError, EncodeOptions, Encoder, FrameSpec, InputFormat, PipeEncoder,
+    PixFmt, ProgressCallback, ProgressEvent,
 };
 
 #[derive(Parser, Debug)]
@@ -97,24 +97,41 @@ fn run() -> Result<(), EncodeError> {
     };
     validate(&spec)?;
 
+    // The small kernel has no composition HTML, so its single --audio is
+    // wrapped as one AudioTrack (the HTML-driven multi-track path belongs to
+    // the big kernels). duration=0 leaves the mix unpadded.
+    let tracks: Vec<AudioTrack> = match &args.audio {
+        Some(path) => {
+            if !path.is_file() {
+                return Err(EncodeError::InvalidSpec(format!(
+                    "audio file not found: {}",
+                    path.display()
+                )));
+            }
+            vec![AudioTrack {
+                path: path.clone(),
+                start: 0.0,
+                end: 0.0,
+                media_start: 0.0,
+                rate: 1.0,
+                looped: !args.no_loop,
+                volume: 1.0,
+                fade_in: 0.0,
+                fade_out: 0.0,
+                from_video: false,
+            }]
+        }
+        None => Vec::new(),
+    };
     let opts = EncodeOptions {
         crf: args.crf,
         scale: match &args.scale {
             Some(s) => Some(parse_scale(s)?),
             None => None,
         },
-        audio: args.audio.clone(),
-        loop_audio: !args.no_loop,
+        tracks,
+        duration: 0.0,
     };
-
-    if let Some(path) = &opts.audio {
-        if !path.is_file() {
-            return Err(EncodeError::InvalidSpec(format!(
-                "audio file not found: {}",
-                path.display()
-            )));
-        }
-    }
 
     // Every progress event is a JSON line on stderr.
     let cb: ProgressCallback = Arc::new(|ev: ProgressEvent| emit(ev));

@@ -38,7 +38,6 @@ struct RenderJob {
     fps: Option<f64>,
     duration: Option<f64>,
     frames: Option<String>,
-    audio: Option<String>,
     crf: Option<u8>,
     /// `beginframe` (default) or `chrome`; both fall back to CDP screenshots
     /// when beginFrame is unavailable.
@@ -106,10 +105,8 @@ fn run_job(job: RenderJob) -> Result<String> {
         fps: job.fps,
         duration: job.duration,
         frames: job.frames,
-        audio: job.audio.map(PathBuf::from),
         crf: job.crf.unwrap_or(18),
         encoder: EncoderMode::Pipe,
-        loop_audio: true,
     };
     let path = render_chrome(options, kind)?;
     Ok(path.to_string_lossy().into_owned())

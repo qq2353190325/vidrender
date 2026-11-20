@@ -73,10 +73,8 @@ fn render_case(case: &Case, output: &Path) {
         fps: None,
         duration: None,
         frames: None,
-        audio: None,
         crf: 18,
         encoder: EncoderMode::Pipe,
-        loop_audio: true,
     })
     .expect("composition should render");
 }
