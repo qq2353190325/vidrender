@@ -8,8 +8,11 @@
 //!
 //! Design rationale and measured speedups: see `M4-并行化设计.MD`.
 
+use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use anyhow::{bail, Context, Result};
 use vidrender_common::{frame_count, resolve_composition};
@@ -140,7 +143,16 @@ pub fn render_parallel(job: &ParallelJob, segments: &[Segment], final_output: &P
         .with_context(|| format!("creating {}", work_dir.display()))?;
 
     let result = (|| -> Result<()> {
-        // 1. Spawn one worker per segment.
+        // 1. Spawn one worker per segment. Each worker's stderr is piped so the
+        // parent can aggregate per-worker frame counts into ONE global progress
+        // line (mirrors HyperFrames' workerProgress Map in parallelCoordinator.ts).
+        // Raw inherit would leak N interleaved `frame k/M` lines (M = segment
+        // length, e.g. 338) and the UI would show a jumping "338/338".
+        let total_frames = segments.last().map(|s| s.end + 1).unwrap_or(0);
+        let progress: Arc<Mutex<Vec<u32>>> =
+            Arc::new(Mutex::new(vec![0; segments.len()]));
+        let stop = Arc::new(Mutex::new(false));
+
         let mut children = Vec::new();
         for (i, seg) in segments.iter().enumerate() {
             let part = work_dir.join(format!("part_{i:04}.mp4"));
@@ -157,23 +169,69 @@ pub fn render_parallel(job: &ParallelJob, segments: &[Segment], final_output: &P
                 // Workers never see audio: it is muxed once after concat.
                 .env(WORKER_ENV, "1")
                 .stdin(Stdio::null())
-                .stderr(Stdio::inherit());
+                .stderr(Stdio::piped());
             if let Some(w) = job.width { cmd.args(["--width", &w.to_string()]); }
             if let Some(h) = job.height { cmd.args(["--height", &h.to_string()]); }
             if let Some(f) = job.fps { cmd.args(["--fps", &f.to_string()]); }
             if let Some(d) = job.duration { cmd.args(["--duration", &d.to_string()]); }
             eprintln!("  worker {}/{}: frames {}-{}", i + 1, segments.len(), seg.start, seg.end);
-            let child = cmd.spawn().with_context(|| format!("spawning worker {i}"))?;
+            let mut child = cmd.spawn().with_context(|| format!("spawning worker {i}"))?;
+            let stderr = child.stderr.take().context("worker stderr not piped")?;
+            let progress = Arc::clone(&progress);
+            std::thread::spawn(move || {
+                for line in BufReader::new(stderr).lines() {
+                    let Ok(line) = line else { break };
+                    // The pipeline prints `  frame N/M` every 15 frames; N is
+                    // 1-based within the segment. Map to a global frame index.
+                    if let Some((n, m)) = parse_frame_line(&line) {
+                        // Store this worker's SEGMENT-local frame count. The
+                        // parent sums the per-worker counts to get the global
+                        // done count (summing global frame numbers would
+                        // triple-count the segment offsets).
+                        let local = n.min(m);
+                        if let Ok(mut p) = progress.lock() {
+                            p[i] = p[i].max(local);
+                        }
+                    } else {
+                        // Non-progress lines (errors/warnings) go straight to
+                        // the parent's stderr so diagnostics are not lost.
+                        eprintln!("{line}");
+                    }
+                }
+            });
             children.push(child);
         }
 
-        // 2. Wait for all workers; bail on any failure.
+        // 2. Aggregator thread: print ONE global `frame N/total` line as workers
+        // advance, so the product UI sees a single monotonic progress stream.
+        {
+            let progress = Arc::clone(&progress);
+            let stop = Arc::clone(&stop);
+            std::thread::spawn(move || {
+                let mut last = 0u32;
+                while !*stop.lock().unwrap_or_else(|e| e.into_inner()) {
+                    let done: u32 = progress
+                        .lock()
+                        .map(|p| p.iter().sum())
+                        .unwrap_or(0);
+                    if done > last {
+                        eprintln!("  frame {done}/{total_frames}");
+                        last = done;
+                    }
+                    std::thread::sleep(Duration::from_millis(200));
+                }
+            });
+        }
+
+        // 3. Wait for all workers; bail on any failure.
         for (i, child) in children.iter_mut().enumerate() {
             let status = child.wait().with_context(|| format!("waiting for worker {i}"))?;
             if !status.success() {
+                *stop.lock().unwrap_or_else(|e| e.into_inner()) = true;
                 bail!("worker {i} failed with {status}");
             }
         }
+        *stop.lock().unwrap_or_else(|e| e.into_inner()) = true;
 
         // 3. Concat video-only parts losslessly.
         let mut parts = Vec::new();
@@ -268,9 +326,27 @@ fn slash_path(path: &Path) -> String {
     path.to_string_lossy().replace('\\', "/")
 }
 
+/// Parse the pipeline's `  frame N/M` progress line. N is 1-based within a
+/// segment; returns (N, M) so the parent can map N to a global frame index.
+fn parse_frame_line(line: &str) -> Option<(u32, u32)> {
+    let rest = line.trim().strip_prefix("frame ")?;
+    let (n, m) = rest.split_once('/')?;
+    Some((n.trim().parse().ok()?, m.trim().parse().ok()?))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn parses_pipeline_frame_lines() {
+        assert_eq!(parse_frame_line("  frame 15/338"), Some((15, 338)));
+        assert_eq!(parse_frame_line("  frame 338/338"), Some((338, 338)));
+        assert_eq!(parse_frame_line("  frame 1/90"), Some((1, 90)));
+        // Non-progress lines must not be mistaken for progress.
+        assert_eq!(parse_frame_line("  worker 1/4: frames 0-337"), None);
+        assert_eq!(parse_frame_line("error: something failed"), None);
+    }
 
     #[test]
     fn splits_evenly() {
