@@ -3,9 +3,9 @@
 //! The tick schedule follows upstream HyperFrames (frameCapture.ts /
 //! screenshotService.ts): a locked warm-up, then commit/probe ticks derived
 //! from the capture base, then `base + frameIndex * interval` per frame.
-//! beginFrame is only available on Linux chrome-headless-shell; anywhere else
-//! the capability probe fails and this backend transparently uses CDP
-//! `Page.captureScreenshot` instead.
+//! beginFrame control needs the launch flags enabled by HF_BEGIN_FRAME (or a
+//! Linux build). When the capability probe fails, this backend transparently
+//! falls back to CDP `Page.captureScreenshot`.
 
 use std::thread::sleep;
 use std::time::{Duration, Instant};
@@ -202,9 +202,16 @@ impl CaptureBackend for ChromeBeginFrameBackend {
             }
         };
         if let Some(base64) = result.screenshot_base64 {
-            let png = crate::cdp::decode_base64(&base64)
+            let bytes = crate::cdp::decode_base64(&base64)
                 .context("decoding beginFrame screenshot payload")?;
-            Ok(FrameBytes::Png(png))
+            // Keep the frame bytes in the same format the encoder was started
+            // with (input_format() reads VIDRENDER_SHOT_FORMAT). A mismatch
+            // makes ffmpeg fail at finish() with an undecodable stream.
+            if std::env::var("VIDRENDER_SHOT_FORMAT").as_deref() == Ok("png") {
+                Ok(FrameBytes::Png(bytes))
+            } else {
+                Ok(FrameBytes::Jpeg(bytes))
+            }
         } else {
             // No damage: reuse the last captured image when there is one.
             self.capture_screenshot(seconds)

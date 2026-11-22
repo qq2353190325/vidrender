@@ -508,13 +508,16 @@ impl CdpConnection {
         self.next_id += 1;
         let id = self.next_id;
         let request = request_json(id, method, &params, self.session.as_deref());
-        // Profile the two hot CDP calls separately (WebSocket JSON + round trip).
+        // Profile the hot CDP calls separately (WebSocket JSON + round trip).
         let _cdp_timer = match method {
             "Page.captureScreenshot" => {
                 Some(vidrender_common::profile::Timer::new("chrome CDP screenshot(ws)"))
             }
             "Runtime.evaluate" => {
                 Some(vidrender_common::profile::Timer::new("chrome CDP evaluate(ws)"))
+            }
+            "HeadlessExperimental.beginFrame" => {
+                Some(vidrender_common::profile::Timer::new("chrome CDP beginFrame(ws)"))
             }
             _ => None,
         };
@@ -795,8 +798,15 @@ impl Surface for ChromiumSurface {
             "noDisplayUpdates": no_display_updates,
         });
         if screenshot {
+            // Match the frame-stream format the encoder expects: default is
+            // JPEG q80 (-vcodec mjpeg); VIDRENDER_SHOT_FORMAT=png opts into the
+            // lossless path. A mismatch makes ffmpeg fail at finish().
             params["screenshot"] =
-                serde_json::json!({ "format": "png", "optimizeForSpeed": true });
+                if std::env::var("VIDRENDER_SHOT_FORMAT").as_deref() == Ok("png") {
+                    serde_json::json!({ "format": "png", "optimizeForSpeed": true })
+                } else {
+                    serde_json::json!({ "format": "jpeg", "quality": 80 })
+                };
         }
         let result = self.cdp.call("HeadlessExperimental.beginFrame", params)?;
         Ok(BeginFrameResult {
