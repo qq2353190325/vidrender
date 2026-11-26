@@ -58,8 +58,10 @@ vidrender.exe render path/to/index.html --output out/hello.mp4
 ```
 
 本机依赖：FFmpeg（需在 PATH）、Windows 的 WebView2 运行时（CLI 默认后端）；`vidrender-http`
-只走 Chrome 后端，需要可用的 headless Chrome。目前仅提供 Windows x64 二进制；
-macOS/Linux 请从源码编译（macOS 分支尚未在本机验证）。源码编译方式见下方"快速开始"。
+只走 Chrome 后端，需要可用的 headless Chrome。目前提供 Windows x64 与 macOS
+（Apple Silicon `aarch64` / Intel `x86_64`）预编译二进制；macOS 版尚未在真机验证，
+按实验性看待（CLI 默认用系统 WKWebView，HTTP 壳同样需要 Chrome）。Linux 请从源码编译。
+源码编译方式见下方"快速开始"。
 
 ## 快速开始
 

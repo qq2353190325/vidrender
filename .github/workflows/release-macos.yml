@@ -1,0 +1,61 @@
+name: Build macOS binaries
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'GitHub Release tag to upload assets to'
+        required: true
+        default: 'v0.1.1'
+
+permissions:
+  contents: write
+
+jobs:
+  build-macos:
+    runs-on: macos-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      # The repo config points at rsproxy for a slow local network; on a GitHub
+      # runner use crates.io directly so dependency downloads stay predictable.
+      - name: Use crates.io on the runner
+        run: |
+          cat > .cargo/config.toml <<'EOF'
+          [net]
+          retry = 5
+          EOF
+
+      - name: Install Rust targets
+        run: |
+          rustup target add aarch64-apple-darwin
+          rustup target add x86_64-apple-darwin
+
+      - name: Build (Apple Silicon)
+        run: cargo build --release --target aarch64-apple-darwin
+
+      - name: Build (Intel)
+        run: cargo build --release --target x86_64-apple-darwin
+
+      - name: Prepare assets
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          cp target/aarch64-apple-darwin/release/vidrender      dist/vidrender-macos-aarch64
+          cp target/aarch64-apple-darwin/release/vidrender-http dist/vidrender-http-macos-aarch64
+          cp target/x86_64-apple-darwin/release/vidrender       dist/vidrender-macos-x86_64
+          cp target/x86_64-apple-darwin/release/vidrender-http  dist/vidrender-http-macos-x86_64
+          ls -l dist
+
+      - name: Upload assets to the Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          gh release upload "${{ inputs.tag }}" \
+            dist/vidrender-macos-aarch64 \
+            dist/vidrender-http-macos-aarch64 \
+            dist/vidrender-macos-x86_64 \
+            dist/vidrender-http-macos-x86_64 \
+            --clobber
