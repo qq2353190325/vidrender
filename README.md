@@ -9,7 +9,7 @@
 
 > 状态：**M1a 小内核 + M1b WebView 内核 + M2 音频 + M5 Chrome 内核已跑通**。
 > WebView2 与 headless-shell 两条路径都已端到端验证（H.264）；BGM 循环 mux 出带 aac
-> 音轨 MP4；macOS WKWebView 分支已写但未在本机验证。进度真源见工作区根 `全架构.MD` §10。
+> 音轨 MP4；macOS WKWebView 分支已写但未在本机验证。进度真源见 git log 与专项设计文档。
 
 ## 为什么可行
 
@@ -46,6 +46,21 @@ CDP，所以**系统 WebView + 截图抓帧并不是降级方案，它和上游�
 | `vidrender-cli` | CLI 壳 | 二进制 `vidrender`，`--backend webview\|chrome`（按平台默认） |
 | `vidrender-http` | HTTP 壳 | 二进制 `vidrender-http`，`POST /render`，只走 Chrome 后端 |
 
+## 下载预编译版（推荐）
+
+不需要 Node.js，也不需要 Rust 工具链：从
+[GitHub Releases](https://github.com/qq2353190325/vidrender/releases) 下载两个二进制——
+`vidrender.exe`（CLI：HTML → MP4）和 `vidrender-http.exe`（HTTP 服务：`POST /render`）。
+下载后放到任意目录即可运行：
+
+```bash
+vidrender.exe render path/to/index.html --output out/hello.mp4
+```
+
+本机依赖：FFmpeg（需在 PATH）、Windows 的 WebView2 运行时（CLI 默认后端）；`vidrender-http`
+只走 Chrome 后端，需要可用的 headless Chrome。目前仅提供 Windows x64 二进制；
+macOS/Linux 请从源码编译（macOS 分支尚未在本机验证）。源码编译方式见下方"快速开始"。
+
 ## 快速开始
 
 ```bash
@@ -69,16 +84,24 @@ curl -X POST http://127.0.0.1:8080/render -H 'Content-Type: application/json' \
 # 先落盘 PNG 再编码（A/B 对比用；pipe 为零帧文件默认路径）
 vidrender render examples/hello/index.html --encoder dir --output out/dir.mp4
 
-# 带 BGM：音轨循环填满全片（短 BGM 自动 loop）；--no-loop 则播完静音
-vidrender render examples/hello/index.html --audio path/to/bgm.wav --output out/with-audio.mp4
+# 带 BGM：`render` 没有 --audio；把音轨写进 composition，由宿主离线混流并循环填满全片
+#   <audio src="assets/bgm.mp3" data-start="0" data-end="10" loop></audio>
+vidrender render examples/hello/index.html --output out/with-audio.mp4
 
 # 小内核独立使用：外部程序生成 BGRA 帧写到 stdin
 vidrender-encode --width 1280 --height 720 --fps 30 --input-format raw --output out/raw.mp4
 
-# 小内核也支持音频
+# 小内核也支持音频（只有 encode 有 --audio）
 vidrender-encode --width 1280 --height 720 --fps 30 --input-format raw \
   --audio path/to/bgm.mp3 --output out/with-audio.mp4
 ```
+
+## AI agent 集成
+
+仓库自带 `CLAUDE.md` / `AGENTS.md` 与 `.claude/skills/vidrender/SKILL.md`：Claude Code、Codex CLI
+等工具打开本仓库即自动加载规则，写或改 composition 前会先读 skill，无需
+`npx skills add` 或额外安装。skill 是渲染契约与工作循环的真源，本文只保留命令与
+架构说明。验收可直接用 `examples/hello`：从零重写它并渲染出 3 秒 1280×720 MP4。
 
 ## 合成契约
 
@@ -133,20 +156,35 @@ vidrender render input.html               # 自动（0，默认）
 
 JPEG 有损（实测相对 PNG 的 PSNR ~41.7dB）；golden 帧基准按 JPEG 生成。
 
-## 与 HyperFrames 的技术对照
+## 与 HyperFrames 的区别
 
-当前还**没有**：并行 WebView 池 / 增量重渲（M4）、Linux beginFrame 真机验证 /
-并发密度基准（M5 剩余）；以及 registry 块、studio 编辑器等产品层能力。
-**Chrome 后端已实现**：`vidrender-chrome` 自带 CDP 客户端与 beginFrame 后端，复用
-同一份 seek 桥与编码管线；Windows 实测走 CDP 截图回退（h264/1280×720/3 帧，~0.7s）。
-**已有**：BGM 音频 mux（M2，单 ffmpeg 双输入 + 循环填充，见 `--audio`）；
-视频逐帧渲染按上游 render 模式处理：渲染前 FFmpeg 抽帧为 PNG，页面里换成隐藏
-`<img>` 兄弟逐帧换图，不逐帧 seek `<video>`（见 `examples/video` / `examples/clip`）；
-`.clip` 窗口可见性与媒体局部时间（`data-media-start`/`data-playback-rate`，见 `examples/clip`）；
-显式静态区间复用（`data-static-start`/`data-static-end`，见 `examples/static`）；
-黄金帧回归（PNG 基准 + 逐像素 diff，`cargo test -p vidrender-webview --test golden_frames`；
-首次生成基准用 `VIDRENDER_UPDATE_GOLDEN=1`，基准只覆盖 Windows/WebView2）。
+协议层兼容（`window.__timelines`、逐帧 seek、抽帧换图、`data-*` 计时），但不是它的移植：
+只重写编排层，页面内动画 seek 仍是 JS。关键差异：
 
-已知偏离：Windows 的 WebView2 CDP 只产出 PNG，走小内核 `image2pipe` 路径，
-**不是**主架构 §1 设想的「原始 BGRA 直输」（那是 macOS takeSnapshot 专属）。
-macOS capture 分支已写好但未在本机编译/运行验证。
+| 维度 | HyperFrames | vidrender |
+| --- | --- | --- |
+| 渲染内核 | Puppeteer 驱动 Chrome + FFmpeg | Rust 编排层 + 系统 WebView2/WKWebView 或 headless Chrome（CDP）+ FFmpeg |
+| 运行时依赖 | Node.js 22+、`npx hyperframes` | 无 Node；编译好的二进制 + FFmpeg + WebView2/Chrome |
+| 定时元素 | 必须有 `class="clip"` | 只按 `data-start` + `data-duration` 识别，不要求 class |
+| 根元数据 | 根元素 `data-duration`，默认 1920×1080 | 根元素 `data-width/height/duration`，也接受 `<html data-resolution>` + `data-composition-duration`；缺省 1080×1920 竖屏，宽高须偶数，fps 只能 CLI（默认 30） |
+| 时间线 | 一个暂停的 GSAP root timeline 注册到 `window.__timelines` | 同一约定：`window.__timelines` 每个条目提供 `.time(t)`，GSAP 或手写桩都可；渲染器对所有条目调用 |
+| 音频 | CLI / `media-use` 决定素材与混流 | 从 HTML 的 `<audio>` / `<video data-has-audio="true">` 的 `data-*` 解析后 FFmpeg 离线混流；`render` 无 `--audio`，只有 `vidrender-encode` 有 |
+| 自检闭环 | `init/lint/check/snapshot/preview/render` 等完整 CLI | 只有 `render`、HTTP 壳、encode；用 `--frames S-E --encoder dir` 导 PNG 看图代替，没有 lint/check/snapshot |
+| 生态 | ~450 registry blocks、Studio、cloud/lambda、9 个可安装 skill | 均无；只有 `examples/{hello,video,clip,static}` 和仓库内 `.claude/skills/vidrender/SKILL.md`（打开仓库自动加载，不需 `npx skills add`） |
+| 并行 | 无同形态内置并行 | M4 进程级并行，`--jobs` 控制；每段至少 250 帧，短片自动降为单 worker |
+| 截图 | 由 CLI 管理 | 默认 JPEG q80，`VIDRENDER_SHOT_FORMAT=png` 切无损 |
+
+已实现细节：Chrome 后端自带 CDP 客户端与 beginFrame 后端，复用同一份 seek 桥与编码管线
+（Windows 实测走 CDP 截图回退，h264/1280×720/3 帧，~0.7s）；BGM 循环 mux（M2，
+单 ffmpeg 双输入 + 循环填充）；视频渲染前抽帧成 PNG，页面里换隐藏 `<img>` 兄弟逐帧换图，
+不逐帧 seek `<video>`（见 `examples/video` / `examples/clip`）；`.clip` 定时窗口与媒体局部时间
+（`data-media-start`/`data-playback-rate`，见 `examples/clip`）；显式静态区间复用
+（`data-static-start`/`data-static-end`，见 `examples/static`）；黄金帧回归（PNG 基准 +
+逐像素 diff，`cargo test -p vidrender-webview --test golden_frames`；首次生成基准用
+`VIDRENDER_UPDATE_GOLDEN=1`，基准只覆盖 Windows/WebView2）。
+
+已知偏离与未做：Windows WebView2 CDP 只产出 PNG，走小内核 `image2pipe` 路径，
+**不是**主架构设想的「原始 BGRA 直输」（那是 macOS takeSnapshot 专属）；
+macOS capture 分支已写好但未在本机编译/运行验证；音频第三/四层（data-automation、
+FX/真峰）、registry/Studio/cloud、Linux beginFrame 真机验证、并发密度基准、长片稳定性、
+分布式/容器化均未做。
