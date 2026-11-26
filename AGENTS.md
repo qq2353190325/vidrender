@@ -39,4 +39,4 @@ vidrender-encode --width W --height H --fps F --input-format raw --audio bgm.mp3
 - `examples/clip/` — `data-start`/`data-duration` 定时窗口与媒体局部时间；
 - `examples/static/` — `data-static-start/end` 静态帧复用。
 
-详细命令、契约与限制见 `README.md`。
+详细命令、契约与限制见 `README.md`（英文）/ `README.zh-CN.md`（中文）。

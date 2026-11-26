@@ -1,192 +1,212 @@
 # vidrender
 
-把 HTML composition 渲染成 MP4：**两条截图路径（系统 WebView / Chrome headless-shell）
-共用同一套编排层与编码器**。零运行时依赖、毫秒启动，面向个人开发者与 agent 本地集成。
+> Language: [English](README.md) | [中文](README.zh-CN.md)
 
-协议参照 [HyperFrames](https://github.com/heygen-com/hyperframes)：它的渲染链路是
-`Puppeteer 驱动 Chrome → 逐帧 seek → 截图 → FFmpeg 编码`。本项目保留这条链路的
-形状，用 Rust 重写编排层（producer 层），并把抓帧做成两个可替换的内核。
+Render HTML compositions to MP4: **two capture paths (system WebView / Chrome headless-shell)
+share one orchestration layer and encoder**. No runtime dependencies to install, millisecond
+startup, built for individual developers and local agent integration.
 
-> 状态：**M1a 小内核 + M1b WebView 内核 + M2 音频 + M5 Chrome 内核已跑通**。
-> WebView2 与 headless-shell 两条路径都已端到端验证（H.264）；BGM 循环 mux 出带 aac
-> 音轨 MP4；macOS WKWebView 分支已写但未在本机验证。进度真源见 git log 与专项设计文档。
+The protocol follows [HyperFrames](https://github.com/heygen-com/hyperframes): its pipeline is
+`Puppeteer drives Chrome -> frame-by-frame seek -> screenshot -> FFmpeg encoding`. This project
+keeps the shape of that pipeline, rewrites the producer layer in Rust, and splits capture into
+two swappable kernels.
 
-## 为什么可行
+> Status: **M1a small kernel + M1b WebView kernel + M2 audio + M5 Chrome kernel are working**.
+> Both WebView2 and headless-shell paths are verified end to end (H.264); looped BGM muxes into
+> an MP4 with an aac track; the macOS WKWebView branch does not compile yet (see CI).
+> The source of truth for progress is git log and the design docs.
 
-上游自己在 Windows 上就没用 `HeadlessExperimental.beginFrame`——那个协议只在
-`chrome-headless-shell`（Linux）里存在，Windows/macOS 一直退回
-`Page.captureScreenshot`。而 WebView2 通过 `CallDevToolsProtocolMethod` 暴露同一套
-CDP，所以**系统 WebView + 截图抓帧并不是降级方案，它和上游在 Windows 上的现有行为
-是同一条路径**。
+## Why it works
 
-## 结构（内核 + 编排层 + 两个壳，Cargo workspace）
+Upstream does not use `HeadlessExperimental.beginFrame` on Windows either — that protocol only
+exists in `chrome-headless-shell` (Linux), and Windows/macOS fall back to
+`Page.captureScreenshot`. WebView2 exposes the same CDP surface via
+`CallDevToolsProtocolMethod`, so **system WebView plus screenshot capture is not a degraded
+path; it is the same route upstream already takes on Windows**.
 
-后端无关的编排层（producer 层）是 `vidrender-common`；两个后端实现 `CaptureBackend`，
-两个壳通过 `RenderOptions` + 后端工厂调用同一条管线：
+## Structure (kernel + orchestration layer + two shells, Cargo workspace)
+
+The backend-agnostic producer layer is `vidrender-common`; the two backends implement
+`CaptureBackend`, and the two shells call the same pipeline via `RenderOptions` and a backend
+factory:
 
 ```
    vidrender-cli              vidrender-http
    (CLI: vidrender)           (HTTP: POST /render)
             \                    /
              \                  /
-              vidrender-common / producer 层
-              (CaptureBackend / render / RenderOptions / 解析 / seek / 抽帧)
+              vidrender-common / producer layer
+              (CaptureBackend / render / RenderOptions / parsing / seek / frame extraction)
                         ↑              ↑
               vidrender-webview   vidrender-chrome
                         \              /
-                         vidrender-core（纯编码）
+                         vidrender-core (encoding only)
 ```
 
-| crate | 层 | 职责 |
+| crate | layer | responsibility |
 | --- | --- | --- |
-| `vidrender-core` | 小内核 | 帧字节 → FFmpeg → MP4，**无渲染依赖**；交付 `vidrender-encode`（stdin 帧、stderr JSON 进度） |
-| `vidrender-common` | producer 编排层 | 后端无关：`CaptureBackend` trait、`render()`/`render_with()`、`RenderOptions`、composition 解析、seek 桥、视频抽帧、loopback 服务 |
-| `vidrender-webview` | WebView 后端 | 系统 WebView 抓帧（Windows WebView2 / macOS WKWebView），`render_webview(RenderOptions)` |
-| `vidrender-chrome` | Chrome 后端 | CDP 客户端 + headless-shell + beginFrame/截图后端，`render_chrome(RenderOptions, kind)` |
-| `vidrender-cli` | CLI 壳 | 二进制 `vidrender`，`--backend webview\|chrome`（按平台默认） |
-| `vidrender-http` | HTTP 壳 | 二进制 `vidrender-http`，`POST /render`，只走 Chrome 后端 |
+| `vidrender-core` | small kernel | frame bytes -> FFmpeg -> MP4, **no rendering dependencies**; ships `vidrender-encode` (frames on stdin, JSON progress on stderr) |
+| `vidrender-common` | producer layer | backend-independent: `CaptureBackend` trait, `render()`/`render_with()`, `RenderOptions`, composition parsing, seek bridge, video frame extraction, loopback server |
+| `vidrender-webview` | WebView backend | system WebView capture (WebView2 on Windows / WKWebView on macOS), `render_webview(RenderOptions)` |
+| `vidrender-chrome` | Chrome backend | CDP client + headless-shell + beginFrame/screenshot backends, `render_chrome(RenderOptions, kind)` |
+| `vidrender-cli` | CLI shell | binary `vidrender`, `--backend webview\|chrome` (platform default) |
+| `vidrender-http` | HTTP shell | binary `vidrender-http`, `POST /render`, Chrome backend only |
 
-## 下载预编译版（推荐）
+## Download prebuilt binaries (recommended)
 
-不需要 Node.js，也不需要 Rust 工具链：从
-[GitHub Releases](https://github.com/qq2353190325/vidrender/releases) 下载两个二进制——
-`vidrender.exe`（CLI：HTML → MP4）和 `vidrender-http.exe`（HTTP 服务：`POST /render`）。
-下载后放到任意目录即可运行：
+No Node.js and no Rust toolchain needed: download from
+[GitHub Releases](https://github.com/qq2353190325/vidrender/releases) —
+`vidrender.exe` (CLI: HTML -> MP4) and `vidrender-http.exe` (HTTP service: `POST /render`).
+Put them in any directory and run:
 
 ```bash
 vidrender.exe render path/to/index.html --output out/hello.mp4
 ```
 
-本机依赖：FFmpeg（需在 PATH）、Windows 的 WebView2 运行时（CLI 默认后端）；`vidrender-http`
-只走 Chrome 后端，需要可用的 headless Chrome。目前提供 Windows x64 与 macOS
-（Apple Silicon `aarch64` / Intel `x86_64`）预编译二进制；macOS 版尚未在真机验证，
-按实验性看待（CLI 默认用系统 WKWebView，HTTP 壳同样需要 Chrome）。Linux 请从源码编译。
-源码编译方式见下方"快速开始"。
+Local requirements: FFmpeg (on PATH) and the Windows WebView2 runtime (CLI default backend);
+`vidrender-http` uses the Chrome backend only and needs a working headless Chrome.
+Only Windows x64 binaries are published at the moment. A macOS build workflow is configured
+(`.github/workflows/release-macos.yml`), but the macOS branch currently
+[fails to compile in CI](https://github.com/qq2353190325/vidrender/actions/runs/45852611391),
+so no macOS binaries are available yet. For Linux, build from source (see Quick Start below).
 
-## 快速开始
+## Quick Start
 
 ```bash
 cargo build --release
 cargo test --workspace
 
-# 渲染一个 composition（自动读 data-width/height/duration；默认按平台选后端）
+# Render a composition (reads data-width/height/duration; backend chosen by platform)
 vidrender render examples/hello/index.html --output out/hello.mp4
 
-# 只渲第 0~29 帧（调试用，帧号区间含端点）
+# Render only frames 0 to 29 (debugging; range is inclusive)
 vidrender render examples/hello/index.html --frames 0-29 --output out/part.mp4
 
-# 显式选后端与 Chrome 内部模式
+# Choose the backend and Chrome capture mode explicitly
 vidrender render examples/hello/index.html --backend chrome --chrome-mode beginframe
 
-# HTTP 渲染服务（只走 Chrome；Windows 自动 fallback 到 CDP 截图）
+# HTTP render service (Chrome only; falls back to CDP screenshots on Windows)
 vidrender-http --port 8080 --max-concurrent 2
 curl -X POST http://127.0.0.1:8080/render -H 'Content-Type: application/json' \
   -d '{"input":"/abs/path/to/composition/index.html","frames":"0-29"}'
 
-# 先落盘 PNG 再编码（A/B 对比用；pipe 为零帧文件默认路径）
+# Write PNGs before encoding (A/B comparison; pipe leaves no frame files)
 vidrender render examples/hello/index.html --encoder dir --output out/dir.mp4
 
-# 带 BGM：`render` 没有 --audio；把音轨写进 composition，由宿主离线混流并循环填满全片
+# BGM: `render` has no --audio flag; put the track in the composition and let the
+# host mix it offline, looping to fill the film:
 #   <audio src="assets/bgm.mp3" data-start="0" data-end="10" loop></audio>
 vidrender render examples/hello/index.html --output out/with-audio.mp4
 
-# 小内核独立使用：外部程序生成 BGRA 帧写到 stdin
+# Small kernel standalone: external producers write BGRA frames to stdin
 vidrender-encode --width 1280 --height 720 --fps 30 --input-format raw --output out/raw.mp4
 
-# 小内核也支持音频（只有 encode 有 --audio）
+# The small kernel also supports audio (only encode has --audio)
 vidrender-encode --width 1280 --height 720 --fps 30 --input-format raw \
   --audio path/to/bgm.mp3 --output out/with-audio.mp4
 ```
 
-## AI agent 集成
+## AI agent integration
 
-仓库自带 `CLAUDE.md` / `AGENTS.md` 与 `.claude/skills/vidrender/SKILL.md`：Claude Code、Codex CLI
-等工具打开本仓库即自动加载规则，写或改 composition 前会先读 skill，无需
-`npx skills add` 或额外安装。skill 是渲染契约与工作循环的真源，本文只保留命令与
-架构说明。验收可直接用 `examples/hello`：从零重写它并渲染出 3 秒 1280×720 MP4。
+The repo ships `CLAUDE.md` / `AGENTS.md` and `.claude/skills/vidrender/SKILL.md`: Claude Code,
+Codex CLI and other tools load these automatically when the repo is opened, and read the skill
+before writing or editing a composition. No `npx skills add` or extra install is needed.
+The skill is the source of truth for the contract and the work loop; this document keeps only
+commands and architecture. A quick acceptance test: rewrite `examples/hello` from scratch and
+render a 3-second 1280x720 MP4.
 
-## 合成契约
+## Composition contract
 
-渲染器只依赖两点：
+The renderer depends on only two things:
 
-1. **元数据**在根元素上：
+1. **Metadata** on the root element:
 
    ```html
    <div data-composition-id="main" data-start="0"
         data-duration="3" data-width="1280" data-height="720"></div>
    ```
 
-2. **动画**挂在 `window.__timelines`，宿主对每个条目调用 `.time(t)` 后，DOM 必须
-   已经是第 t 秒的完整状态（上游用暂停的 GSAP 时间线实现这一点）。
+2. **Animation** on `window.__timelines`: after the host calls `.time(t)` on every entry,
+   the DOM must be in the complete state for second t (upstream uses a paused GSAP timeline).
 
-`examples/hello` 是一个零依赖的合成：它用一个手写的 `.time()` 桩代替 GSAP，
-因此不需要 CDN、不需要打包运行时，可以直接用于冒烟测试。
+`examples/hello` is a zero-dependency composition: a hand-written `.time()` stub replaces GSAP,
+so no CDN or bundled runtime is needed and it works as a smoke test.
 
-## 构建说明
+## Build notes
 
-本机到 GitHub 约 40 KB/s、crates.io 会断流，所以仓库内 `.cargo/config.toml`
-把依赖源指向了 rsproxy 镜像（实测 ~500 KB/s）。换到网络正常的机器上可以删掉。
+This machine reaches GitHub at about 40 KB/s and crates.io keeps dropping connections, so
+`.cargo/config.toml` points dependency sources at the rsproxy mirror (~500 KB/s measured here).
+Delete it on a machine with normal connectivity.
 
-## 并行渲染（M4）
+## Parallel rendering (M4)
 
-整片渲染（不带 `--frames`）默认启用进程级并行，把帧段分给多个 worker 子进程，
-各自渲染后无损拼接（`-c copy`）：
+Whole-film renders (without `--frames`) enable process-level parallelism by default: frame
+ranges go to worker subprocesses, each renders its segment, then the pieces are concatenated
+losslessly (`-c copy`):
 
 ```bash
-vidrender render input.html --jobs 4      # 显式 4 worker（上限 8）
-vidrender render input.html --jobs 1      # 禁用并行
-vidrender render input.html               # 自动（0，默认）
+vidrender render input.html --jobs 4      # 4 workers explicitly (max 8)
+vidrender render input.html --jobs 1      # disable parallelism
+vidrender render input.html               # automatic (0, default)
 ```
 
-- 自动 jobs = `min(floor(逻辑核/6), floor(总帧/250), 6)`，下限 1；日志会打印
-  `parallel: N workers (bound by cpu|frames)`。
-- **每段至少 250 帧**（实测 150 帧/worker 无收益）——显式 `--jobs 8` 在短片上也会被
-  压到 1–2 worker，避免开多进程反而更慢。
-- **只对长片有效**：实测 1350 帧加速 1.90×；600 帧以下因每段启动开销收益被吃掉。
-- 带 `--audio` 时各段静音、最后一次性 mux，避免音轨重复/拼接杂音。
-- 带 `--frames` 时自动禁用并行（该参数本身就是切段用的）。
-- HTTP 壳不加并行（请求级并发已由 `RenderGate` 处理）。
+- Automatic jobs = `min(floor(logical_cpus/6), floor(total_frames/250), 6)`, minimum 1;
+  the log prints `parallel: N workers (bound by cpu|frames)`.
+- **At least 250 frames per segment** (150 frames/worker showed no benefit in testing) —
+  even an explicit `--jobs 8` is reduced to 1–2 workers on short films.
+- **Only useful for long films**: 1350 frames measured 1.90x faster; below 600 frames the
+  per-process startup cost eats the gain.
+- With `--audio`, segments render silently and audio is muxed once at the end, avoiding
+  duplicated tracks and splice noise.
+- `--frames` disables parallelism automatically (the flag already selects a segment).
+- The HTTP shell does not parallelize (request-level concurrency is handled by `RenderGate`).
 
-## 截图格式与性能
+## Screenshot format and performance
 
-截图**默认 JPEG（q80）**——1920×1080 下 PNG 编码约 362ms/帧，JPEG 约 60ms/帧，
-默认 JPEG 让 1350 帧合成从 ~10 分钟降到 ~90 秒。ffmpeg 侧显式 `-vcodec mjpeg`
-（`image2pipe` 自动探测无法识别极小的纯色 JPEG，会导致 BrokenPipe）。
+Screenshots default to **JPEG (q80)**: at 1920x1080, PNG encoding takes about 362 ms/frame
+versus about 60 ms/frame for JPEG, reducing a 1350-frame composition from ~10 minutes to
+~90 seconds. ffmpeg is given an explicit `-vcodec mjpeg` (`image2pipe` auto-detection cannot
+recognize tiny solid-color JPEGs and causes BrokenPipe).
 
-- `VIDRENDER_SHOT_FORMAT=png` → 切回无损 PNG（HDR/alpha/画质敏感场景）
-- `VIDRENDER_PROFILE=1` → 打印各阶段耗时（seek / screenshot / encode 等），用于性能诊断
+- `VIDRENDER_SHOT_FORMAT=png` -> lossless PNG (HDR/alpha/quality-sensitive work)
+- `VIDRENDER_PROFILE=1` -> print per-stage timings (seek / screenshot / encode) for diagnostics
 
-JPEG 有损（实测相对 PNG 的 PSNR ~41.7dB）；golden 帧基准按 JPEG 生成。
+JPEG is lossy (PSNR ~41.7 dB against PNG in testing); golden-frame baselines are generated
+with JPEG.
 
-## 与 HyperFrames 的区别
+## Differences from HyperFrames
 
-协议层兼容（`window.__timelines`、逐帧 seek、抽帧换图、`data-*` 计时），但不是它的移植：
-只重写编排层，页面内动画 seek 仍是 JS。关键差异：
+The protocol layer is compatible (`window.__timelines`, frame-by-frame seek, video frame
+extraction, `data-*` timing), but this is not a port: only the orchestration layer was
+rewritten, and in-page animation seeking is still JS. Key differences:
 
-| 维度 | HyperFrames | vidrender |
+| Dimension | HyperFrames | vidrender |
 | --- | --- | --- |
-| 渲染内核 | Puppeteer 驱动 Chrome + FFmpeg | Rust 编排层 + 系统 WebView2/WKWebView 或 headless Chrome（CDP）+ FFmpeg |
-| 运行时依赖 | Node.js 22+、`npx hyperframes` | 无 Node；编译好的二进制 + FFmpeg + WebView2/Chrome |
-| 定时元素 | 必须有 `class="clip"` | 只按 `data-start` + `data-duration` 识别，不要求 class |
-| 根元数据 | 根元素 `data-duration`，默认 1920×1080 | 根元素 `data-width/height/duration`，也接受 `<html data-resolution>` + `data-composition-duration`；缺省 1080×1920 竖屏，宽高须偶数，fps 只能 CLI（默认 30） |
-| 时间线 | 一个暂停的 GSAP root timeline 注册到 `window.__timelines` | 同一约定：`window.__timelines` 每个条目提供 `.time(t)`，GSAP 或手写桩都可；渲染器对所有条目调用 |
-| 音频 | CLI / `media-use` 决定素材与混流 | 从 HTML 的 `<audio>` / `<video data-has-audio="true">` 的 `data-*` 解析后 FFmpeg 离线混流；`render` 无 `--audio`，只有 `vidrender-encode` 有 |
-| 自检闭环 | `init/lint/check/snapshot/preview/render` 等完整 CLI | 只有 `render`、HTTP 壳、encode；用 `--frames S-E --encoder dir` 导 PNG 看图代替，没有 lint/check/snapshot |
-| 生态 | ~450 registry blocks、Studio、cloud/lambda、9 个可安装 skill | 均无；只有 `examples/{hello,video,clip,static}` 和仓库内 `.claude/skills/vidrender/SKILL.md`（打开仓库自动加载，不需 `npx skills add`） |
-| 并行 | 无同形态内置并行 | M4 进程级并行，`--jobs` 控制；每段至少 250 帧，短片自动降为单 worker |
-| 截图 | 由 CLI 管理 | 默认 JPEG q80，`VIDRENDER_SHOT_FORMAT=png` 切无损 |
+| Render kernel | Puppeteer-driven Chrome + FFmpeg | Rust orchestration + system WebView2/WKWebView or headless Chrome (CDP) + FFmpeg |
+| Runtime dependencies | Node.js 22+, `npx hyperframes` | No Node; prebuilt binary + FFmpeg + WebView2/Chrome |
+| Timed elements | requires `class="clip"` | identified only by `data-start` + `data-duration`; no class needed |
+| Root metadata | `data-duration` on the root, 1920x1080 default | root `data-width/height/duration`, also accepts `<html data-resolution>` + `data-composition-duration`; default 1080x1920 portrait, even dimensions required, fps only via CLI (default 30) |
+| Timeline | one paused GSAP root timeline registered on `window.__timelines` | same convention: each `window.__timelines` entry provides `.time(t)`, GSAP or a hand-written stub; the renderer calls every entry |
+| Audio | CLI / `media-use` chooses media and mixing | parsed from HTML `<audio>` / `<video data-has-audio="true">` `data-*` and mixed offline by FFmpeg; `render` has no `--audio`, only `vidrender-encode` does |
+| Feedback loop | full CLI with `init/lint/check/snapshot/preview/render` | only `render`, the HTTP shell and encode; use `--frames S-E --encoder dir` to inspect PNGs — no lint/check/snapshot |
+| Ecosystem | ~450 registry blocks, Studio, cloud/lambda, 9 installable skills | none of those; only `examples/{hello,video,clip,static}` and the repo-local `.claude/skills/vidrender/SKILL.md` (auto-loaded, no `npx skills add`) |
+| Parallelism | no built-in equivalent | M4 process-level parallelism via `--jobs`; at least 250 frames/segment, short films fall back to one worker |
+| Screenshots | managed by the CLI | JPEG q80 by default, `VIDRENDER_SHOT_FORMAT=png` for lossless |
 
-已实现细节：Chrome 后端自带 CDP 客户端与 beginFrame 后端，复用同一份 seek 桥与编码管线
-（Windows 实测走 CDP 截图回退，h264/1280×720/3 帧，~0.7s）；BGM 循环 mux（M2，
-单 ffmpeg 双输入 + 循环填充）；视频渲染前抽帧成 PNG，页面里换隐藏 `<img>` 兄弟逐帧换图，
-不逐帧 seek `<video>`（见 `examples/video` / `examples/clip`）；`.clip` 定时窗口与媒体局部时间
-（`data-media-start`/`data-playback-rate`，见 `examples/clip`）；显式静态区间复用
-（`data-static-start`/`data-static-end`，见 `examples/static`）；黄金帧回归（PNG 基准 +
-逐像素 diff，`cargo test -p vidrender-webview --test golden_frames`；首次生成基准用
-`VIDRENDER_UPDATE_GOLDEN=1`，基准只覆盖 Windows/WebView2）。
+Implemented details: the Chrome backend ships its own CDP client and beginFrame backend on the
+same seek bridge and encoder (Windows verified via CDP screenshot fallback, h264/1280x720/3
+frames, ~0.7 s); looped BGM mux (M2, single ffmpeg dual input + loop fill); videos are extracted
+to PNG frames before rendering and swapped into hidden `<img>` siblings instead of being seeked
+per frame (see `examples/video` / `examples/clip`); `.clip` windows and media-local time
+(`data-media-start`/`data-playback-rate`, see `examples/clip`); explicit static spans
+(`data-static-start`/`data-static-end`, see `examples/static`); golden-frame regression (PNG
+baseline + pixel diff, `cargo test -p vidrender-webview --test golden_frames`; generate a
+baseline with `VIDRENDER_UPDATE_GOLDEN=1`, baselines cover Windows/WebView2 only).
 
-已知偏离与未做：Windows WebView2 CDP 只产出 PNG，走小内核 `image2pipe` 路径，
-**不是**主架构设想的「原始 BGRA 直输」（那是 macOS takeSnapshot 专属）；
-macOS capture 分支已写好但未在本机编译/运行验证；音频第三/四层（data-automation、
-FX/真峰）、registry/Studio/cloud、Linux beginFrame 真机验证、并发密度基准、长片稳定性、
-分布式/容器化均未做。
+Known deviations and missing work: Windows WebView2 CDP produces PNG only and goes through the
+small kernel's `image2pipe` path, **not** the "raw BGRA direct feed" imagined in the original
+architecture (that is macOS takeSnapshot only); the macOS capture branch fails to compile in CI
+(`tao` trait import path and `SystemWebViewBackend::new` return type differ from Windows) and has
+never been run; audio layers 3/4 (data-automation, FX/true peak), registry/Studio/cloud, Linux
+beginFrame on real hardware, concurrency-density benchmarks, long-film stability, and
+distributed/container rendering are all not done.
