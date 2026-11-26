@@ -13,7 +13,8 @@ use anyhow::{Context, Result};
 use tao::{
     dpi::LogicalSize,
     event::{Event, WindowEvent},
-    event_loop::{ControlFlow, EventLoop, EventLoopExtRunReturn},
+    event_loop::{ControlFlow, EventLoop},
+    platform::run_return::EventLoopExtRunReturn,
     window::WindowBuilder,
 };
 use wry::WebViewBuilder;
@@ -34,14 +35,14 @@ pub struct SystemWebViewBackend {
 }
 
 impl SystemWebViewBackend {
-    pub fn new(width: u32, height: u32, fps: f64) -> Self {
-        Self {
+    pub fn new(width: u32, height: u32, fps: f64) -> Result<Self> {
+        Ok(Self {
             url: String::new(),
             width,
             height,
             fps,
             injection: String::new(),
-        }
+        })
     }
 }
 
