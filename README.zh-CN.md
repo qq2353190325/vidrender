@@ -3,7 +3,9 @@
 > 语言：[中文](README.zh-CN.md) | [English](README.md)
 
 把 HTML composition 渲染成 MP4：**两条截图路径（系统 WebView / Chrome headless-shell）
-共用同一套编排层与编码器**。零运行时依赖、毫秒启动，面向个人开发者与 agent 本地集成。
+共用同一套编排层与编码器**。无需 Node.js 运行时、毫秒启动，面向个人开发者与 agent 本地集成。
+
+[看 10 秒渲染效果](examples/clip/sample.mp4) · [跳到快速开始](#快速开始)
 
 HTML 动画转视频的常见做法，是按时间线逐帧抓帧，再交给编码器合成。vidrender 用 Rust
 实现编排层（producer 层），把抓帧做成两个可替换内核：系统 WebView（WebView2 /
@@ -14,39 +16,11 @@ WKWebView）与 Chrome headless-shell；编码统一由 FFmpeg 完成。HyperFra
 > WebView2 与 headless-shell 两条路径都已端到端验证（H.264）；BGM 循环 mux 出带 aac
 > 音轨 MP4；macOS WKWebView 分支已在 CI 编译通过，但尚未在真机运行验证。进度真源见 git log 与专项设计文档。
 
-## 为什么可行
+## 适合谁
 
-`HeadlessExperimental.beginFrame` 是 `chrome-headless-shell`（Linux）专用协议，
-Windows/macOS 上通行的做法是 `Page.captureScreenshot`。WebView2 通过
-`CallDevToolsProtocolMethod` 暴露同一套 CDP，因此**系统 WebView + 截图抓帧与桌面端
-Chrome 属于同一条技术路径，并不是降级方案**。
-
-## 结构（内核 + 编排层 + 两个壳，Cargo workspace）
-
-后端无关的编排层（producer 层）是 `vidrender-common`；两个后端实现 `CaptureBackend`，
-两个壳通过 `RenderOptions` + 后端工厂调用同一条管线：
-
-```
-   vidrender-cli              vidrender-http
-   (CLI: vidrender)           (HTTP: POST /render)
-            \                    /
-             \                  /
-              vidrender-common / producer 层
-              (CaptureBackend / render / RenderOptions / 解析 / seek / 抽帧)
-                        ↑              ↑
-              vidrender-webview   vidrender-chrome
-                        \              /
-                         vidrender-core（纯编码）
-```
-
-| crate | 层 | 职责 |
-| --- | --- | --- |
-| `vidrender-core` | 小内核 | 帧字节 → FFmpeg → MP4，**无渲染依赖**；交付 `vidrender-encode`（stdin 帧、stderr JSON 进度） |
-| `vidrender-common` | producer 编排层 | 后端无关：`CaptureBackend` trait、`render()`/`render_with()`、`RenderOptions`、composition 解析、seek 桥、视频抽帧、loopback 服务 |
-| `vidrender-webview` | WebView 后端 | 系统 WebView 抓帧（Windows WebView2 / macOS WKWebView），`render_webview(RenderOptions)` |
-| `vidrender-chrome` | Chrome 后端 | CDP 客户端 + headless-shell + beginFrame/截图后端，`render_chrome(RenderOptions, kind)` |
-| `vidrender-cli` | CLI 壳 | 二进制 `vidrender`，`--backend webview\|chrome`（按平台默认） |
-| `vidrender-http` | HTTP 壳 | 二进制 `vidrender-http`，`POST /render`，只走 Chrome 后端 |
+- 需要在本地稳定批量产出视频、但不想引入 Node.js 技术栈或云渲染服务的个人开发者
+- 需要在宿主机器上渲染视频的 agent：单个二进制 + JSON/stdio 契约即可集成
+- 希望用系统 WebView 抓帧、不想随工具分发一个浏览器的使用者
 
 ## 下载预编译版（推荐）
 
@@ -111,6 +85,40 @@ vidrender-encode --width 1280 --height 720 --fps 30 --input-format raw --output 
 vidrender-encode --width 1280 --height 720 --fps 30 --input-format raw \
   --audio path/to/bgm.mp3 --output out/with-audio.mp4
 ```
+
+## 为什么可行
+
+`HeadlessExperimental.beginFrame` 是 `chrome-headless-shell`（Linux）专用协议，
+Windows/macOS 上通行的做法是 `Page.captureScreenshot`。WebView2 通过
+`CallDevToolsProtocolMethod` 暴露同一套 CDP，因此**系统 WebView + 截图抓帧与桌面端
+Chrome 属于同一条技术路径，并不是降级方案**。
+
+## 结构（内核 + 编排层 + 两个壳，Cargo workspace）
+
+后端无关的编排层（producer 层）是 `vidrender-common`；两个后端实现 `CaptureBackend`，
+两个壳通过 `RenderOptions` + 后端工厂调用同一条管线：
+
+```
+   vidrender-cli              vidrender-http
+   (CLI: vidrender)           (HTTP: POST /render)
+            \                    /
+             \                  /
+              vidrender-common / producer 层
+              (CaptureBackend / render / RenderOptions / 解析 / seek / 抽帧)
+                        ↑              ↑
+              vidrender-webview   vidrender-chrome
+                        \              /
+                         vidrender-core（纯编码）
+```
+
+| crate | 层 | 职责 |
+| --- | --- | --- |
+| `vidrender-core` | 小内核 | 帧字节 → FFmpeg → MP4，**无渲染依赖**；交付 `vidrender-encode`（stdin 帧、stderr JSON 进度） |
+| `vidrender-common` | producer 编排层 | 后端无关：`CaptureBackend` trait、`render()`/`render_with()`、`RenderOptions`、composition 解析、seek 桥、视频抽帧、loopback 服务 |
+| `vidrender-webview` | WebView 后端 | 系统 WebView 抓帧（Windows WebView2 / macOS WKWebView），`render_webview(RenderOptions)` |
+| `vidrender-chrome` | Chrome 后端 | CDP 客户端 + headless-shell + beginFrame/截图后端，`render_chrome(RenderOptions, kind)` |
+| `vidrender-cli` | CLI 壳 | 二进制 `vidrender`，`--backend webview\|chrome`（按平台默认） |
+| `vidrender-http` | HTTP 壳 | 二进制 `vidrender-http`，`POST /render`，只走 Chrome 后端 |
 
 ## AI agent 集成
 

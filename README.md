@@ -3,8 +3,10 @@
 > Language: [English](README.md) | [中文](README.zh-CN.md)
 
 Render HTML compositions to MP4: **two capture paths (system WebView / Chrome headless-shell)
-share one orchestration layer and encoder**. No runtime dependencies to install, millisecond
-startup, built for individual developers and local agent integration.
+share one orchestration layer and encoder**. No Node.js runtime, millisecond startup, built for
+individual developers and local agent integration.
+
+[See a 10-second rendered demo](examples/clip/sample.mp4) · [Jump to Quick Start](#quick-start)
 
 A common way to turn HTML animation into video is to capture frames along a timeline and let an
 encoder assemble them. vidrender implements the orchestration layer (producer layer) in Rust and
@@ -19,40 +21,11 @@ reused.
 > real macOS hardware yet.
 > The source of truth for progress is git log and the design docs.
 
-## Why it works
+## Who is it for
 
-`HeadlessExperimental.beginFrame` only exists in `chrome-headless-shell` (Linux); on
-Windows/macOS the common approach is `Page.captureScreenshot`. WebView2 exposes the same CDP
-surface via `CallDevToolsProtocolMethod`, so **system WebView plus screenshot capture follows
-the same technical route as desktop Chrome, not a degraded path**.
-
-## Structure (kernel + orchestration layer + two shells, Cargo workspace)
-
-The backend-agnostic producer layer is `vidrender-common`; the two backends implement
-`CaptureBackend`, and the two shells call the same pipeline via `RenderOptions` and a backend
-factory:
-
-```
-   vidrender-cli              vidrender-http
-   (CLI: vidrender)           (HTTP: POST /render)
-            \                    /
-             \                  /
-              vidrender-common / producer layer
-              (CaptureBackend / render / RenderOptions / parsing / seek / frame extraction)
-                        ↑              ↑
-              vidrender-webview   vidrender-chrome
-                        \              /
-                         vidrender-core (encoding only)
-```
-
-| crate | layer | responsibility |
-| --- | --- | --- |
-| `vidrender-core` | small kernel | frame bytes -> FFmpeg -> MP4, **no rendering dependencies**; ships `vidrender-encode` (frames on stdin, JSON progress on stderr) |
-| `vidrender-common` | producer layer | backend-independent: `CaptureBackend` trait, `render()`/`render_with()`, `RenderOptions`, composition parsing, seek bridge, video frame extraction, loopback server |
-| `vidrender-webview` | WebView backend | system WebView capture (WebView2 on Windows / WKWebView on macOS), `render_webview(RenderOptions)` |
-| `vidrender-chrome` | Chrome backend | CDP client + headless-shell + beginFrame/screenshot backends, `render_chrome(RenderOptions, kind)` |
-| `vidrender-cli` | CLI shell | binary `vidrender`, `--backend webview\|chrome` (platform default) |
-| `vidrender-http` | HTTP shell | binary `vidrender-http`, `POST /render`, Chrome backend only |
+- Individual developers who need reproducible HTML-to-video output without a Node.js stack or a cloud render service.
+- Local agents that need to render video on the host with a single binary and a JSON/stdio contract.
+- Anyone who wants system WebView capture instead of shipping a browser with their tool.
 
 ## Download prebuilt binaries (recommended)
 
@@ -119,6 +92,41 @@ vidrender-encode --width 1280 --height 720 --fps 30 --input-format raw --output 
 vidrender-encode --width 1280 --height 720 --fps 30 --input-format raw \
   --audio path/to/bgm.mp3 --output out/with-audio.mp4
 ```
+
+## Why it works
+
+`HeadlessExperimental.beginFrame` only exists in `chrome-headless-shell` (Linux); on
+Windows/macOS the common approach is `Page.captureScreenshot`. WebView2 exposes the same CDP
+surface via `CallDevToolsProtocolMethod`, so **system WebView plus screenshot capture follows
+the same technical route as desktop Chrome, not a degraded path**.
+
+## Structure (kernel + orchestration layer + two shells, Cargo workspace)
+
+The backend-agnostic producer layer is `vidrender-common`; the two backends implement
+`CaptureBackend`, and the two shells call the same pipeline via `RenderOptions` and a backend
+factory:
+
+```
+   vidrender-cli              vidrender-http
+   (CLI: vidrender)           (HTTP: POST /render)
+            \                    /
+             \                  /
+              vidrender-common / producer layer
+              (CaptureBackend / render / RenderOptions / parsing / seek / frame extraction)
+                        ↑              ↑
+              vidrender-webview   vidrender-chrome
+                        \              /
+                         vidrender-core (encoding only)
+```
+
+| crate | layer | responsibility |
+| --- | --- | --- |
+| `vidrender-core` | small kernel | frame bytes -> FFmpeg -> MP4, **no rendering dependencies**; ships `vidrender-encode` (frames on stdin, JSON progress on stderr) |
+| `vidrender-common` | producer layer | backend-independent: `CaptureBackend` trait, `render()`/`render_with()`, `RenderOptions`, composition parsing, seek bridge, video frame extraction, loopback server |
+| `vidrender-webview` | WebView backend | system WebView capture (WebView2 on Windows / WKWebView on macOS), `render_webview(RenderOptions)` |
+| `vidrender-chrome` | Chrome backend | CDP client + headless-shell + beginFrame/screenshot backends, `render_chrome(RenderOptions, kind)` |
+| `vidrender-cli` | CLI shell | binary `vidrender`, `--backend webview\|chrome` (platform default) |
+| `vidrender-http` | HTTP shell | binary `vidrender-http`, `POST /render`, Chrome backend only |
 
 ## AI agent integration
 
