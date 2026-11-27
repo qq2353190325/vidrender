@@ -65,8 +65,9 @@ vidrender.exe render path/to/index.html --output out/hello.mp4
 
 - **标准包**（上面的裸二进制）：不带浏览器。CLI 在 Windows/macOS 默认系统 WebView
   （Linux 默认 Chrome），可用 `--backend chrome` 切换。
-- **Chrome 自带包**（`vidrender-*-chrome.zip`）：同一个 CLI 旁边放了一个 `chrome-headless-shell`。
-  检测到随包浏览器时默认走 Chrome，仍可用 `--backend webview` 切回。
+- **Chrome 自带包**（`vidrender-*-chrome.zip`）：同一个 CLI，`bin/` 里放了完整的
+  `chrome-headless-shell` 构建。检测到随包浏览器时默认走 Chrome，仍可用 `--backend webview`
+  切回；`bin/` 不要拆散，Chrome 依赖同目录的 ICU/数据文件。
 
 Chrome 后端查找浏览器的顺序：`VIDRENDER_BROWSER_PATH` → 随包浏览器 →
 `~/.cache/vidrender/chrome/chrome-headless-shell/<版本>/` → 系统 Chrome/Edge

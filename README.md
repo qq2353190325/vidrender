@@ -71,8 +71,8 @@ Local requirements: FFmpeg on PATH. Two release shapes:
 - **Standard** (the bare binaries above): no browser bundled. The CLI defaults to the system
   WebView on Windows/macOS (Chrome on Linux) and can switch with `--backend chrome`.
 - **Chrome-bundled zip** (`vidrender-*-chrome.zip`): the same CLI plus a `chrome-headless-shell`
-  beside it. When that browser is detected, the CLI defaults to Chrome; `--backend webview`
-  still switches back.
+  under `bin/`. When that browser is detected, the CLI defaults to Chrome; `--backend webview`
+  still switches back. Keep `bin/` intact — Chrome needs its sibling ICU/data files.
 
 Browser lookup for the Chrome backend: `VIDRENDER_BROWSER_PATH`, a browser bundled beside the
 executable, `~/.cache/vidrender/chrome/chrome-headless-shell/<version>/`, then a system
