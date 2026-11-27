@@ -37,9 +37,10 @@ jobs:
           $browser = ($lines | Where-Object { $_ -match 'chrome-headless-shell\.exe$' } | Select-Object -Last 1).Trim()
           if (-not $browser) { throw 'browser executable path was not printed' }
           $stage = Join-Path $env:RUNNER_TEMP 'stage'
-          New-Item -ItemType Directory -Force -Path $stage | Out-Null
+          New-Item -ItemType Directory -Force -Path (Join-Path $stage 'bin') | Out-Null
           Copy-Item 'target\release\vidrender.exe' $stage
-          Copy-Item $browser (Join-Path $stage 'chrome-headless-shell.exe')
+          # Chrome needs its sibling ICU/data files, so bundle the whole build.
+          Copy-Item (Join-Path (Split-Path $browser -Parent) '*') (Join-Path $stage 'bin') -Recurse -Force
           $zip = Join-Path $env:RUNNER_TEMP 'vidrender-windows-x64-chrome.zip'
           Compress-Archive -Path (Join-Path $stage '*') -DestinationPath $zip -Force
           Write-Output "ZIP=$zip"

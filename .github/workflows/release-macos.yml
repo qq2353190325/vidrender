@@ -59,11 +59,12 @@ jobs:
               --platform "$platform" --path "$RUNNER_TEMP/browser-$arch" \
               --format '{{path}}' | grep 'chrome-headless-shell$' | tail -n 1)
             stage="$RUNNER_TEMP/stage-$arch"
-            mkdir -p "$stage"
+            mkdir -p "$stage/bin"
             cp "dist/vidrender-macos-$arch" "$stage/"
-            cp "$browser" "$stage/chrome-headless-shell"
-            chmod +x "$stage/vidrender-macos-$arch" "$stage/chrome-headless-shell"
-            (cd "$stage" && zip -j "$RUNNER_TEMP/vidrender-macos-$arch-chrome.zip" *)
+            # Chrome needs its sibling ICU/data files, so bundle the whole build.
+            cp -R "$(dirname "$browser")/." "$stage/bin/"
+            chmod +x "$stage/vidrender-macos-$arch" "$stage/bin/chrome-headless-shell"
+            (cd "$stage" && zip -r "$RUNNER_TEMP/vidrender-macos-$arch-chrome.zip" .)
           done
 
       - name: Upload assets to the Release
