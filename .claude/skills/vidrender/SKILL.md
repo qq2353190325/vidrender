@@ -69,6 +69,11 @@ vidrender 把 HTML 当作可 seek 的"时间函数"逐帧截图，再用 FFmpeg 
    短片（<600 帧）用 `--jobs 1` 反而更快。
 5. **校验**：`ffprobe -v error -show_entries stream=codec_name,width,height,r_frame_rate -show_entries format=duration -of default=noprint_wrappers=1 out/<name>.mp4`；
    再抽几帧确认首中尾不同；同一输入渲两次确认确定性。没看图、没 ffprobe 不要报完成。
+6. **后端与浏览器**：默认走系统 WebView（Windows/macOS；Chrome 自带包检测到随包浏览器时默认
+   Chrome），可用 `--backend webview|chrome` 切换。Chrome 路径的浏览器查找顺序：
+   `VIDRENDER_BROWSER_PATH` → exe 旁的随包浏览器 → `~/.cache/vidrender/chrome/chrome-headless-shell/<版本>/`
+   → 系统 Chrome/Edge；都找不到会先提示，再用 `npx` 下载固定版本（首次需 Node）。
+   不要使用旧的 `HF_BROWSER_PATH` / HF 缓存目录，它们已不再兼容。
 
 ## 3. 失败排查
 
@@ -84,5 +89,5 @@ vidrender 把 HTML 当作可 seek 的"时间函数"逐帧截图，再用 FFmpeg 
 ## 4. 边界（不要承诺）
 
 没有 lint/check/snapshot/registry/Studio/cloud；音频第三/四层（data-automation、FX/真峰）
-未做；macOS WKWebView 分支未在本机验证，Linux beginFrame 未真机验证；
+未做；macOS WKWebView 分支 CI 编译通过但未在真机验证，Linux beginFrame 未真机验证；
 长片稳定性和并发密度未充分基准。

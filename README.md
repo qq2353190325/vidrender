@@ -66,12 +66,22 @@ Put them in any directory and run (Windows example):
 vidrender.exe render path/to/index.html --output out/hello.mp4
 ```
 
-Local requirements: FFmpeg (on PATH) and the Windows WebView2 runtime (Windows CLI default
-backend); `vidrender-http` uses the Chrome backend only and needs a working headless Chrome.
-On macOS the CLI defaults to the system WKWebView, and the HTTP shell still needs Chrome.
-The macOS binaries are experimental: they are compiled by
-[CI](https://github.com/qq2353190325/vidrender/actions/runs/45871328092) but have never been
-run on a Mac. For Linux, build from source (see Quick Start below).
+Local requirements: FFmpeg on PATH. Two release shapes:
+
+- **Standard** (the bare binaries above): no browser bundled. The CLI defaults to the system
+  WebView on Windows/macOS (Chrome on Linux) and can switch with `--backend chrome`.
+- **Chrome-bundled zip** (`vidrender-*-chrome.zip`): the same CLI plus a `chrome-headless-shell`
+  beside it. When that browser is detected, the CLI defaults to Chrome; `--backend webview`
+  still switches back.
+
+Browser lookup for the Chrome backend: `VIDRENDER_BROWSER_PATH`, a browser bundled beside the
+executable, `~/.cache/vidrender/chrome/chrome-headless-shell/<version>/`, then a system
+Chrome/Edge (Windows install locations, macOS Applications, Linux PATH). If none is found,
+the CLI prints a hint and then downloads the pinned build with `npx` (first run needs Node and
+network). System browsers are unpinned and may render differently from the pinned build.
+The macOS binaries are experimental: compiled by
+[CI](https://github.com/qq2353190325/vidrender/actions/runs/45871328092) but never run on a
+Mac. For Linux, build from source (see Quick Start below).
 
 ## Quick Start
 
@@ -186,7 +196,7 @@ rewritten, and in-page animation seeking is still JS. Key differences:
 | Dimension | HyperFrames | vidrender |
 | --- | --- | --- |
 | Render kernel | Puppeteer-driven Chrome + FFmpeg | Rust orchestration + system WebView2/WKWebView or headless Chrome (CDP) + FFmpeg |
-| Runtime dependencies | Node.js 22+, `npx hyperframes` | No Node; prebuilt binary + FFmpeg + WebView2/Chrome |
+| Runtime dependencies | Node.js 22+, `npx hyperframes` | No Node on the WebView path; prebuilt binary + FFmpeg. Chrome path needs a browser (bundled zip or system install); only automatic first download uses `npx` |
 | Timed elements | requires `class="clip"` | identified only by `data-start` + `data-duration`; no class needed |
 | Root metadata | `data-duration` on the root, 1920x1080 default | root `data-width/height/duration`, also accepts `<html data-resolution>` + `data-composition-duration`; default 1080x1920 portrait, even dimensions required, fps only via CLI (default 30) |
 | Timeline | one paused GSAP root timeline registered on `window.__timelines` | same convention: each `window.__timelines` entry provides `.time(t)`, GSAP or a hand-written stub; the renderer calls every entry |

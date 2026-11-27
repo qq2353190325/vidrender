@@ -61,9 +61,18 @@ macOS（实验性，CI 编译通过但未在真机运行）：`vidrender-macos-a
 vidrender.exe render path/to/index.html --output out/hello.mp4
 ```
 
-本机依赖：FFmpeg（需在 PATH）、Windows 的 WebView2 运行时（Windows CLI 默认后端）；
-`vidrender-http` 只走 Chrome 后端，需要可用的 headless Chrome。macOS 上 CLI 默认用系统
-WKWebView，HTTP 壳同样需要 Chrome。macOS 二进制是实验性的：由
+本机依赖：FFmpeg（需在 PATH）。发布包分两种：
+
+- **标准包**（上面的裸二进制）：不带浏览器。CLI 在 Windows/macOS 默认系统 WebView
+  （Linux 默认 Chrome），可用 `--backend chrome` 切换。
+- **Chrome 自带包**（`vidrender-*-chrome.zip`）：同一个 CLI 旁边放了一个 `chrome-headless-shell`。
+  检测到随包浏览器时默认走 Chrome，仍可用 `--backend webview` 切回。
+
+Chrome 后端查找浏览器的顺序：`VIDRENDER_BROWSER_PATH` → 随包浏览器 →
+`~/.cache/vidrender/chrome/chrome-headless-shell/<版本>/` → 系统 Chrome/Edge
+（Windows 安装位置、macOS Applications、Linux PATH）。都找不到时会先打印提示，再用
+`npx` 下载固定版本（首次需要 Node 和网络）。系统浏览器版本不受固定，渲染结果可能与
+固定版本有差异。macOS 二进制是实验性的：由
 [CI](https://github.com/qq2353190325/vidrender/actions/runs/45871328092) 编译产出，
 但从未在 Mac 上运行验证。Linux 请从源码编译，方式见下方"快速开始"。
 
@@ -170,7 +179,7 @@ JPEG 有损（实测相对 PNG 的 PSNR ~41.7dB）；golden 帧基准按 JPEG �
 | 维度 | HyperFrames | vidrender |
 | --- | --- | --- |
 | 渲染内核 | Puppeteer 驱动 Chrome + FFmpeg | Rust 编排层 + 系统 WebView2/WKWebView 或 headless Chrome（CDP）+ FFmpeg |
-| 运行时依赖 | Node.js 22+、`npx hyperframes` | 无 Node；编译好的二进制 + FFmpeg + WebView2/Chrome |
+| 运行时依赖 | Node.js 22+、`npx hyperframes` | WebView 路径无 Node；二进制 + FFmpeg。Chrome 路径需自备浏览器（自带包或系统安装），只有首次自动下载才用到 `npx` |
 | 定时元素 | 必须有 `class="clip"` | 只按 `data-start` + `data-duration` 识别，不要求 class |
 | 根元数据 | 根元素 `data-duration`，默认 1920×1080 | 根元素 `data-width/height/duration`，也接受 `<html data-resolution>` + `data-composition-duration`；缺省 1080×1920 竖屏，宽高须偶数，fps 只能 CLI（默认 30） |
 | 时间线 | 一个暂停的 GSAP root timeline 注册到 `window.__timelines` | 同一约定：`window.__timelines` 每个条目提供 `.time(t)`，GSAP 或手写桩都可；渲染器对所有条目调用 |

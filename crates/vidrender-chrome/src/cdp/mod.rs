@@ -198,6 +198,11 @@ pub fn browser_path() -> Result<std::path::PathBuf> {
     chromium::find_browser().map(|browser| browser.path)
 }
 
+/// Path to a browser shipped with the Chrome-bundled release package.
+pub fn bundled_browser_path() -> Option<std::path::PathBuf> {
+    chromium::bundled_browser_path()
+}
+
 /// Decode standard base64 (CDP screenshot payloads).
 pub fn decode_base64(input: &str) -> Result<Vec<u8>> {
     base64_decode(input)

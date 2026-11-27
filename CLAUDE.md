@@ -16,7 +16,9 @@ FFmpeg 编码。协议参照 HyperFrames，但不是它的移植；零 Node 运�
 - 已构建的 `vidrender` 二进制（`cargo build --release`，产物在 `target/release/`）；
 - FFmpeg 在 PATH；
 - 默认后端：Windows/macOS 走系统 WebView（WebView2 / WKWebView），其他平台走 Chrome
-  （headless-shell + CDP）；可用 `--backend chrome|webview` 显式指定。
+  （headless-shell + CDP）；Chrome 自带包检测到随包浏览器时默认 Chrome。
+  可用 `--backend chrome|webview` 显式指定。浏览器查找用 `VIDRENDER_BROWSER_PATH`，
+  缓存目录 `~/.cache/vidrender/chrome/chrome-headless-shell/`，旧 HF 名称不再兼容。
 
 ## CLI 速查（以 `crates/vidrender-cli/src/main.rs` 为准）
 

@@ -1,0 +1,51 @@
+name: Build Windows Chrome-bundled package
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'GitHub Release tag to upload assets to'
+        required: true
+        default: 'v0.1.1'
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      # The repo config points at rsproxy for a slow local network; on a GitHub
+      # runner use crates.io directly so dependency downloads stay predictable.
+      - name: Use crates.io on the runner
+        shell: pwsh
+        run: Remove-Item '.cargo/config.toml' -Force -ErrorAction SilentlyContinue
+
+      - name: Build release
+        shell: pwsh
+        run: cargo build --release
+
+      - name: Build Chrome-bundled zip
+        shell: pwsh
+        run: |
+          $version = '152.0.7977.30'
+          $lines = npx --yes @puppeteer/browsers install "chrome-headless-shell@$version" `
+            --platform win64 --path "$env:RUNNER_TEMP\browser" --format '{{path}}'
+          $browser = ($lines | Where-Object { $_ -match 'chrome-headless-shell\.exe$' } | Select-Object -Last 1).Trim()
+          if (-not $browser) { throw 'browser executable path was not printed' }
+          $stage = Join-Path $env:RUNNER_TEMP 'stage'
+          New-Item -ItemType Directory -Force -Path $stage | Out-Null
+          Copy-Item 'target\release\vidrender.exe' $stage
+          Copy-Item $browser (Join-Path $stage 'chrome-headless-shell.exe')
+          $zip = Join-Path $env:RUNNER_TEMP 'vidrender-windows-x64-chrome.zip'
+          Compress-Archive -Path (Join-Path $stage '*') -DestinationPath $zip -Force
+          Write-Output "ZIP=$zip"
+
+      - name: Upload asset to the Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: pwsh
+        run: gh release upload "${{ inputs.tag }}" "$env:RUNNER_TEMP\vidrender-windows-x64-chrome.zip" --clobber

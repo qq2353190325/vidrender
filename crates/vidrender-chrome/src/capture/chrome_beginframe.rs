@@ -3,7 +3,7 @@
 //! The tick schedule follows upstream HyperFrames (frameCapture.ts /
 //! screenshotService.ts): a locked warm-up, then commit/probe ticks derived
 //! from the capture base, then `base + frameIndex * interval` per frame.
-//! beginFrame control needs the launch flags enabled by HF_BEGIN_FRAME (or a
+//! beginFrame control needs the launch flags enabled by VIDRENDER_BEGIN_FRAME (or a
 //! Linux build). When the capability probe fails, this backend transparently
 //! falls back to CDP `Page.captureScreenshot`.
 
@@ -36,7 +36,7 @@ pub struct ChromeBeginFrameBackend {
 impl ChromeBeginFrameBackend {
     pub fn new(width: u32, height: u32, fps: f64) -> Self {
         // launch_args adds beginFrame flags only on Linux (or when the user
-        // explicitly opts in with HF_BEGIN_FRAME). On Windows we must start in
+        // explicitly opts in with VIDRENDER_BEGIN_FRAME). On Windows we must start in
         // screenshot mode: --deterministic-mode without beginFrame ticks hangs
         // Page.captureScreenshot, which is why upstream strips those flags on
         // fallback.

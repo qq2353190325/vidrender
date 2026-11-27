@@ -1,6 +1,6 @@
-//! Chrome headless-shell acquisition (upstream `hyperframes browser ensure`
-//! equivalent). The browser is never bundled in the Rust binary; a pinned
-//! build is cached on disk and copied into a runtime pack at release time.
+//! Chrome headless-shell acquisition. The Rust binary never contains the
+//! browser itself: a build may be bundled beside the executable in a release
+//! zip, cached on disk, installed system-wide, or downloaded on demand.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -11,14 +11,14 @@ use anyhow::{bail, Context, Result};
 pub const PINNED_VERSION: &str = "152.0.7977.30";
 
 /// Cache root used by `@puppeteer/browsers --path`, identical to the directory
-/// The CDP client scans (`~/.cache/hyperframes/chrome/chrome-headless-shell`).
+/// the CDP client scans (`~/.cache/vidrender/chrome/chrome-headless-shell`).
 pub fn cache_root() -> Result<PathBuf> {
     let home = std::env::var_os("USERPROFILE")
         .or_else(|| std::env::var_os("HOME"))
         .context("no home directory to host the browser cache")?;
     Ok(Path::new(&home)
         .join(".cache")
-        .join("hyperframes")
+        .join("vidrender")
         .join("chrome")
         .join("chrome-headless-shell"))
 }
@@ -36,6 +36,10 @@ pub fn ensure_browser() -> Result<PathBuf> {
     std::fs::create_dir_all(&cache)
         .with_context(|| format!("creating {}", cache.display()))?;
     let spec = format!("chrome-headless-shell@{PINNED_VERSION}");
+    eprintln!(
+        "no headless browser found; set VIDRENDER_BROWSER_PATH or use the Chrome-bundled \
+         package to avoid downloading. Downloading automatically now."
+    );
     eprintln!("browser not found; downloading {spec} into {}", cache.display());
     let status = Command::new("npx")
         .args([

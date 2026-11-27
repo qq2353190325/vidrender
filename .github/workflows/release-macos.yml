@@ -48,6 +48,24 @@ jobs:
           cp target/x86_64-apple-darwin/release/vidrender-http  dist/vidrender-http-macos-x86_64
           ls -l dist
 
+      - name: Build Chrome-bundled zips
+        run: |
+          set -euo pipefail
+          for spec in "aarch64:mac_arm" "x86_64:mac"; do
+            arch="${spec%%:*}"
+            platform="${spec##*:}"
+            browser=$(npx --yes @puppeteer/browsers install \
+              "chrome-headless-shell@152.0.7977.30" \
+              --platform "$platform" --path "$RUNNER_TEMP/browser-$arch" \
+              --format '{{path}}' | grep 'chrome-headless-shell$' | tail -n 1)
+            stage="$RUNNER_TEMP/stage-$arch"
+            mkdir -p "$stage"
+            cp "dist/vidrender-macos-$arch" "$stage/"
+            cp "$browser" "$stage/chrome-headless-shell"
+            chmod +x "$stage/vidrender-macos-$arch" "$stage/chrome-headless-shell"
+            (cd "$stage" && zip -j "$RUNNER_TEMP/vidrender-macos-$arch-chrome.zip" *)
+          done
+
       - name: Upload assets to the Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -58,4 +76,6 @@ jobs:
             dist/vidrender-http-macos-aarch64 \
             dist/vidrender-macos-x86_64 \
             dist/vidrender-http-macos-x86_64 \
+            "$RUNNER_TEMP/vidrender-macos-aarch64-chrome.zip" \
+            "$RUNNER_TEMP/vidrender-macos-x86_64-chrome.zip" \
             --clobber

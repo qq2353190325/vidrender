@@ -14,10 +14,18 @@ use vidrender_common::{EncoderMode, RenderOptions};
 
 mod parallel;
 
-#[cfg(any(windows, target_os = "macos"))]
-const DEFAULT_BACKEND: &str = "webview";
-#[cfg(not(any(windows, target_os = "macos")))]
-const DEFAULT_BACKEND: &str = "chrome";
+/// The Chrome-bundled package ships a browser beside the binary; when present
+/// it becomes the default backend. Otherwise keep the platform default.
+fn default_backend() -> &'static str {
+    if vidrender_chrome::cdp::bundled_browser_path().is_some() {
+        return "chrome";
+    }
+    if cfg!(any(windows, target_os = "macos")) {
+        "webview"
+    } else {
+        "chrome"
+    }
+}
 
 #[derive(Parser)]
 #[command(name = "vidrender", version, about = "Render HTML compositions to MP4")]
@@ -181,7 +189,7 @@ fn run(args: &RenderArgs) -> Result<String> {
         "dir" => EncoderMode::Dir,
         other => bail!("unknown --encoder `{other}`, expected pipe|dir"),
     };
-    let backend = args.backend.as_deref().unwrap_or(DEFAULT_BACKEND);
+    let backend = args.backend.as_deref().unwrap_or(default_backend());
 
     // Parallel path: whole-film renders only (no --frames), and never inside a
     // worker process. Resolve the default output path via RenderOptions so the

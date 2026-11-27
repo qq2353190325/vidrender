@@ -24,12 +24,14 @@ use tungstenite::{connect, Message, WebSocket};
 use super::{BeginFrameResult, Surface};
 
 /// Points at a browser executable and wins over every other lookup.
-pub(crate) const BROWSER_PATH_ENV: &str = "HF_BROWSER_PATH";
+pub(crate) const BROWSER_PATH_ENV: &str = "VIDRENDER_BROWSER_PATH";
+
+/// Env that opts into the beginFrame-only launch flags outside Linux.
+pub(crate) const BEGIN_FRAME_ENV: &str = "VIDRENDER_BEGIN_FRAME";
 
 /// Where downloaded browsers are cached, as directories under the home
-/// directory. Same layout as upstream's installer, so a browser installed for
-/// the JS side is reused as is.
-const CACHE_DIRS: [&str; 4] = [".cache", "hyperframes", "chrome", "chrome-headless-shell"];
+/// directory. Own layout: browsers installed for other tools are not reused.
+const CACHE_DIRS: [&str; 4] = [".cache", "vidrender", "chrome", "chrome-headless-shell"];
 
 #[cfg(windows)]
 const EXE_NAME: &str = "chrome-headless-shell.exe";
@@ -55,8 +57,10 @@ const SYSTEM_LAYOUTS: [(&str, &str); 5] = [
 /// render that behaves oddly gives no way to tell which binary ran.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum BrowserSource {
-    /// `HF_BROWSER_PATH`, an explicit choice.
+    /// `VIDRENDER_BROWSER_PATH`, an explicit choice.
     Env,
+    /// Bundled next to this executable in the Chrome package.
+    Bundled,
     /// The pinned download in the user's cache.
     Cache,
     /// A Chrome or Edge the machine already had.
@@ -68,6 +72,7 @@ impl BrowserSource {
     pub(crate) fn as_str(self) -> &'static str {
         match self {
             Self::Env => "env",
+            Self::Bundled => "bundled",
             Self::Cache => "cache",
             Self::System => "system",
         }
@@ -81,14 +86,16 @@ pub(crate) struct Browser {
     pub(crate) source: BrowserSource,
 }
 
-/// Find a browser, in the order the plan pins down: explicit override, cached
-/// download, then the system install.
+/// Find a browser: explicit override, bundled with this binary, cached
+/// download, then a system install.
 ///
-/// A `HF_BROWSER_PATH` that does not point at a file is skipped rather than
-/// fatal: an override that no longer exists (a moved checkout, a cleaned cache)
-/// should not stop a render that can still find a browser.
+/// An override that does not point at a file is skipped rather than fatal:
+/// a stale override should not stop a render that can still find a browser.
 pub(crate) fn find_browser() -> Result<Browser> {
     if let Some(browser) = from_env(std::env::var_os(BROWSER_PATH_ENV).as_deref()) {
+        return Ok(browser);
+    }
+    if let Some(browser) = bundled_browser() {
         return Ok(browser);
     }
 
@@ -105,12 +112,35 @@ pub(crate) fn find_browser() -> Result<Browser> {
     let expected = cache.unwrap_or_else(|| PathBuf::from("~").join(CACHE_DIRS.join("/")));
     bail!(
         "no Chromium found.\n\
-         Set {BROWSER_PATH_ENV} to a browser executable, or install the pinned build:\n\
+         Set {BROWSER_PATH_ENV} to a browser executable, use the Chrome-bundled package,\n\
+         or install the pinned build:\n\
          \x20 npx @puppeteer/browsers install chrome-headless-shell\n\
          It is looked up in {}\n\
          A Chrome or Edge installed in the usual place is used as a fallback.",
         expected.display()
     )
+}
+
+/// Path to a browser shipped beside this executable (Chrome-bundled package).
+/// Exposed so the CLI can default to the Chrome backend when one is present.
+pub fn bundled_browser_path() -> Option<PathBuf> {
+    bundled_browser().map(|browser| browser.path)
+}
+
+fn bundled_browser() -> Option<Browser> {
+    let exe = std::env::current_exe().ok()?;
+    let dir = exe.parent()?;
+    bundled_browser_in(dir)
+}
+
+fn bundled_browser_in(dir: &Path) -> Option<Browser> {
+    [dir.join(EXE_NAME), dir.join("bin").join(EXE_NAME)]
+        .into_iter()
+        .find(|candidate| candidate.is_file())
+        .map(|path| Browser {
+            path,
+            source: BrowserSource::Bundled,
+        })
 }
 
 /// The cache directory under a home directory.
@@ -205,9 +235,46 @@ fn system_candidates() -> Vec<PathBuf> {
         .collect()
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
 fn system_candidates() -> Vec<PathBuf> {
-    Vec::new()
+    [
+        "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+        "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
+    ]
+    .iter()
+    .map(PathBuf::from)
+    .collect()
+}
+
+#[cfg(target_os = "linux")]
+fn system_candidates() -> Vec<PathBuf> {
+    const NAMES: [&str; 4] = [
+        "google-chrome",
+        "chromium",
+        "chromium-browser",
+        "chrome-headless-shell",
+    ];
+    let mut found = Vec::new();
+    if let Some(path) = std::env::var_os("PATH") {
+        for dir in std::env::split_paths(&path) {
+            for name in NAMES {
+                let candidate = dir.join(name);
+                if candidate.is_file() {
+                    found.push(candidate);
+                }
+            }
+        }
+    }
+    found.extend(
+        [
+            "/usr/bin/google-chrome",
+            "/usr/bin/chromium",
+            "/usr/bin/chromium-browser",
+        ]
+        .iter()
+        .map(PathBuf::from),
+    );
+    found
 }
 
 /// The user's home directory, without pulling in a crate for it.
@@ -337,7 +404,7 @@ pub(crate) fn launch(browser: &Browser) -> Result<BrowserProcess> {
 /// frame proves it necessary.
 ///
 /// beginFrame-only flags are added on Linux headless-shell (or with the
-/// explicit `HF_BEGIN_FRAME` opt-in). On Windows they must be stripped: without
+/// explicit `VIDRENDER_BEGIN_FRAME` opt-in). On Windows they must be stripped: without
 /// compositor ticks, `--deterministic-mode` makes `Page.captureScreenshot` hang.
 pub(crate) fn launch_args(user_data_dir: &Path) -> Vec<String> {
     let mut args = vec![
@@ -348,7 +415,7 @@ pub(crate) fn launch_args(user_data_dir: &Path) -> Vec<String> {
         "--no-default-browser-check".to_string(),
         "--hide-scrollbars".to_string(),
     ];
-    if cfg!(target_os = "linux") || std::env::var_os("HF_BEGIN_FRAME").is_some() {
+    if cfg!(target_os = "linux") || std::env::var_os(BEGIN_FRAME_ENV).is_some() {
         args.extend(
             [
                 "--deterministic-mode",
@@ -964,11 +1031,23 @@ mod tests {
     }
 
     #[test]
-    fn the_cache_directory_matches_upstreams_installer() {
+    fn the_cache_directory_is_vidrender_specific() {
         assert_eq!(
             cache_root(Path::new("home")),
-            Path::new("home/.cache/hyperframes/chrome/chrome-headless-shell")
+            Path::new("home/.cache/vidrender/chrome/chrome-headless-shell")
         );
+    }
+
+    #[test]
+    fn a_browser_bundled_beside_the_binary_is_used() {
+        let dir = TempDir::new("bundled");
+        let executable = dir.path().join(EXE_NAME);
+        std::fs::write(&executable, b"not really a browser").unwrap();
+
+        let browser = bundled_browser_in(dir.path()).expect("the bundled build exists");
+        assert_eq!(browser.path, executable);
+        assert_eq!(browser.source, BrowserSource::Bundled);
+        assert!(bundled_browser_in(&dir.path().join("empty")).is_none());
     }
 
     #[test]
@@ -1039,16 +1118,16 @@ mod tests {
     #[test]
     fn beginframe_flags_are_opt_in() {
         // Windows default: no beginFrame flags (they would hang screenshot fallback).
-        if cfg!(not(target_os = "linux")) && std::env::var_os("HF_BEGIN_FRAME").is_none() {
+        if cfg!(not(target_os = "linux")) && std::env::var_os(BEGIN_FRAME_ENV).is_none() {
             let args = launch_args(Path::new("C:\\tmp\\profile"));
             assert!(!args.iter().any(|arg| arg == "--deterministic-mode"));
         }
 
         // Explicit opt-in adds the full beginFrame-only flag set, and the page
         // argument still comes last.
-        std::env::set_var("HF_BEGIN_FRAME", "1");
+        std::env::set_var(BEGIN_FRAME_ENV, "1");
         let args = launch_args(Path::new("C:\\tmp\\profile"));
-        std::env::remove_var("HF_BEGIN_FRAME");
+        std::env::remove_var(BEGIN_FRAME_ENV);
         for flag in [
             "--deterministic-mode",
             "--enable-begin-frame-control",
