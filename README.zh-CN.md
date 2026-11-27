@@ -11,7 +11,7 @@
 
 > 状态：**M1a 小内核 + M1b WebView 内核 + M2 音频 + M5 Chrome 内核已跑通**。
 > WebView2 与 headless-shell 两条路径都已端到端验证（H.264）；BGM 循环 mux 出带 aac
-> 音轨 MP4；macOS WKWebView 分支尚未编译通过（见 CI）。进度真源见 git log 与专项设计文档。
+> 音轨 MP4；macOS WKWebView 分支已在 CI 编译通过，但尚未在真机运行验证。进度真源见 git log 与专项设计文档。
 
 ## 为什么可行
 
@@ -51,19 +51,21 @@ CDP，所以**系统 WebView + 截图抓帧并不是降级方案，它和上游�
 ## 下载预编译版（推荐）
 
 不需要 Node.js，也不需要 Rust 工具链：从
-[GitHub Releases](https://github.com/qq2353190325/vidrender/releases) 下载两个二进制——
+[GitHub Releases](https://github.com/qq2353190325/vidrender/releases) 下载。Windows x64：
 `vidrender.exe`（CLI：HTML → MP4）和 `vidrender-http.exe`（HTTP 服务：`POST /render`）。
-下载后放到任意目录即可运行：
+macOS（实验性，CI 编译通过但未在真机运行）：`vidrender-macos-aarch64` /
+`vidrender-macos-x86_64` 和 `vidrender-http-macos-aarch64` / `vidrender-http-macos-x86_64`。
+下载后放到任意目录即可运行（下面是 Windows 示例）：
 
 ```bash
 vidrender.exe render path/to/index.html --output out/hello.mp4
 ```
 
-本机依赖：FFmpeg（需在 PATH）、Windows 的 WebView2 运行时（CLI 默认后端）；`vidrender-http`
-只走 Chrome 后端，需要可用的 headless Chrome。目前只提供 Windows x64 预编译二进制。
-macOS 构建工作流已配置（`.github/workflows/release-macos.yml`），但 macOS 分支当前
-[CI 编译失败](https://github.com/qq2353190325/vidrender/actions/runs/45852611391)，
-暂未提供 macOS 二进制；Linux 请从源码编译。源码编译方式见下方"快速开始"。
+本机依赖：FFmpeg（需在 PATH）、Windows 的 WebView2 运行时（Windows CLI 默认后端）；
+`vidrender-http` 只走 Chrome 后端，需要可用的 headless Chrome。macOS 上 CLI 默认用系统
+WKWebView，HTTP 壳同样需要 Chrome。macOS 二进制是实验性的：由
+[CI](https://github.com/qq2353190325/vidrender/actions/runs/45871328092) 编译产出，
+但从未在 Mac 上运行验证。Linux 请从源码编译，方式见下方"快速开始"。
 
 ## 快速开始
 
@@ -189,7 +191,7 @@ JPEG 有损（实测相对 PNG 的 PSNR ~41.7dB）；golden 帧基准按 JPEG �
 
 已知偏离与未做：Windows WebView2 CDP 只产出 PNG，走小内核 `image2pipe` 路径，
 **不是**主架构设想的「原始 BGRA 直输」（那是 macOS takeSnapshot 专属）；
-macOS capture 分支在 CI 上编译失败（`tao` 的 trait 导入路径错误、`SystemWebViewBackend::new`
-返回值与 Windows 分支不一致），尚未运行验证；音频第三/四层（data-automation、
+macOS capture 分支修正 `tao` trait 导入路径和 `SystemWebViewBackend::new` 返回类型后已在 CI
+编译通过，但尚未在真机运行验证；音频第三/四层（data-automation、
 FX/真峰）、registry/Studio/cloud、Linux beginFrame 真机验证、并发密度基准、长片稳定性、
 分布式/容器化均未做。

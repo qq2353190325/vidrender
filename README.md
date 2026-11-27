@@ -13,7 +13,8 @@ two swappable kernels.
 
 > Status: **M1a small kernel + M1b WebView kernel + M2 audio + M5 Chrome kernel are working**.
 > Both WebView2 and headless-shell paths are verified end to end (H.264); looped BGM muxes into
-> an MP4 with an aac track; the macOS WKWebView branch does not compile yet (see CI).
+> an MP4 with an aac track; the macOS WKWebView branch builds in CI but has not been run on
+> real macOS hardware yet.
 > The source of truth for progress is git log and the design docs.
 
 ## Why it works
@@ -55,20 +56,22 @@ factory:
 ## Download prebuilt binaries (recommended)
 
 No Node.js and no Rust toolchain needed: download from
-[GitHub Releases](https://github.com/qq2353190325/vidrender/releases) —
+[GitHub Releases](https://github.com/qq2353190325/vidrender/releases). Windows x64:
 `vidrender.exe` (CLI: HTML -> MP4) and `vidrender-http.exe` (HTTP service: `POST /render`).
-Put them in any directory and run:
+macOS (experimental, built in CI but not run on real hardware): `vidrender-macos-aarch64` /
+`vidrender-macos-x86_64` and `vidrender-http-macos-aarch64` / `vidrender-http-macos-x86_64`.
+Put them in any directory and run (Windows example):
 
 ```bash
 vidrender.exe render path/to/index.html --output out/hello.mp4
 ```
 
-Local requirements: FFmpeg (on PATH) and the Windows WebView2 runtime (CLI default backend);
-`vidrender-http` uses the Chrome backend only and needs a working headless Chrome.
-Only Windows x64 binaries are published at the moment. A macOS build workflow is configured
-(`.github/workflows/release-macos.yml`), but the macOS branch currently
-[fails to compile in CI](https://github.com/qq2353190325/vidrender/actions/runs/45852611391),
-so no macOS binaries are available yet. For Linux, build from source (see Quick Start below).
+Local requirements: FFmpeg (on PATH) and the Windows WebView2 runtime (Windows CLI default
+backend); `vidrender-http` uses the Chrome backend only and needs a working headless Chrome.
+On macOS the CLI defaults to the system WKWebView, and the HTTP shell still needs Chrome.
+The macOS binaries are experimental: they are compiled by
+[CI](https://github.com/qq2353190325/vidrender/actions/runs/45871328092) but have never been
+run on a Mac. For Linux, build from source (see Quick Start below).
 
 ## Quick Start
 
@@ -205,8 +208,8 @@ baseline with `VIDRENDER_UPDATE_GOLDEN=1`, baselines cover Windows/WebView2 only
 
 Known deviations and missing work: Windows WebView2 CDP produces PNG only and goes through the
 small kernel's `image2pipe` path, **not** the "raw BGRA direct feed" imagined in the original
-architecture (that is macOS takeSnapshot only); the macOS capture branch fails to compile in CI
-(`tao` trait import path and `SystemWebViewBackend::new` return type differ from Windows) and has
-never been run; audio layers 3/4 (data-automation, FX/true peak), registry/Studio/cloud, Linux
+architecture (that is macOS takeSnapshot only); the macOS capture branch compiles in CI after
+fixing the `tao` trait import path and `SystemWebViewBackend::new` return type, but has never
+been run on real hardware; audio layers 3/4 (data-automation, FX/true peak), registry/Studio/cloud, Linux
 beginFrame on real hardware, concurrency-density benchmarks, long-film stability, and
 distributed/container rendering are all not done.
