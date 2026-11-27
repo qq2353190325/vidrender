@@ -5,9 +5,10 @@
 把 HTML composition 渲染成 MP4：**两条截图路径（系统 WebView / Chrome headless-shell）
 共用同一套编排层与编码器**。零运行时依赖、毫秒启动，面向个人开发者与 agent 本地集成。
 
-协议参照 [HyperFrames](https://github.com/heygen-com/hyperframes)：它的渲染链路是
-`Puppeteer 驱动 Chrome → 逐帧 seek → 截图 → FFmpeg 编码`。本项目保留这条链路的
-形状，用 Rust 重写编排层（producer 层），并把抓帧做成两个可替换的内核。
+HTML 动画转视频的常见做法，是按时间线逐帧抓帧，再交给编码器合成。vidrender 用 Rust
+实现编排层（producer 层），把抓帧做成两个可替换内核：系统 WebView（WebView2 /
+WKWebView）与 Chrome headless-shell；编码统一由 FFmpeg 完成。HyperFrames 是同一方向的
+成熟工具，vidrender 在页面约定上保持互操作，方便复用已有的 HTML 素材。
 
 > 状态：**M1a 小内核 + M1b WebView 内核 + M2 音频 + M5 Chrome 内核已跑通**。
 > WebView2 与 headless-shell 两条路径都已端到端验证（H.264）；BGM 循环 mux 出带 aac
@@ -15,11 +16,10 @@
 
 ## 为什么可行
 
-上游自己在 Windows 上就没用 `HeadlessExperimental.beginFrame`——那个协议只在
-`chrome-headless-shell`（Linux）里存在，Windows/macOS 一直退回
-`Page.captureScreenshot`。而 WebView2 通过 `CallDevToolsProtocolMethod` 暴露同一套
-CDP，所以**系统 WebView + 截图抓帧并不是降级方案，它和上游在 Windows 上的现有行为
-是同一条路径**。
+`HeadlessExperimental.beginFrame` 是 `chrome-headless-shell`（Linux）专用协议，
+Windows/macOS 上通行的做法是 `Page.captureScreenshot`。WebView2 通过
+`CallDevToolsProtocolMethod` 暴露同一套 CDP，因此**系统 WebView + 截图抓帧与桌面端
+Chrome 属于同一条技术路径，并不是降级方案**。
 
 ## 结构（内核 + 编排层 + 两个壳，Cargo workspace）
 
@@ -131,7 +131,7 @@ vidrender-encode --width 1280 --height 720 --fps 30 --input-format raw \
    ```
 
 2. **动画**挂在 `window.__timelines`，宿主对每个条目调用 `.time(t)` 后，DOM 必须
-   已经是第 t 秒的完整状态（上游用暂停的 GSAP 时间线实现这一点）。
+   已经是第 t 秒的完整状态（常见做法是用暂停的 GSAP 时间线实现）。
 
 `examples/hello` 是一个零依赖的合成：它用一个手写的 `.time()` 桩代替 GSAP，
 因此不需要 CDN、不需要打包运行时，可以直接用于冒烟测试。
@@ -174,21 +174,19 @@ JPEG 有损（实测相对 PNG 的 PSNR ~41.7dB）；golden 帧基准按 JPEG �
 
 ## 与 HyperFrames 的区别
 
-协议层兼容（`window.__timelines`、逐帧 seek、抽帧换图、`data-*` 计时），但不是它的移植：
-只重写编排层，页面内动画 seek 仍是 JS。关键差异：
+HyperFrames 是同一方向的成熟工具，vidrender 在页面约定上保持互操作。下表只列客观差异，
+不评价优劣；两者的页面内动画 seek 都仍由 JS 完成。
 
 | 维度 | HyperFrames | vidrender |
 | --- | --- | --- |
 | 渲染内核 | Puppeteer 驱动 Chrome + FFmpeg | Rust 编排层 + 系统 WebView2/WKWebView 或 headless Chrome（CDP）+ FFmpeg |
-| 运行时依赖 | Node.js 22+、`npx hyperframes` | WebView 路径无 Node；二进制 + FFmpeg。Chrome 路径需自备浏览器（自带包或系统安装），只有首次自动下载才用到 `npx` |
-| 定时元素 | 必须有 `class="clip"` | 只按 `data-start` + `data-duration` 识别，不要求 class |
+| 运行时依赖 | Node.js 生态（`npx hyperframes`） | WebView 路径无 Node；二进制 + FFmpeg。Chrome 路径需自备浏览器（自带包或系统安装），只有首次自动下载才用到 `npx` |
+| 定时元素 | 要求 `class="clip"` | 只按 `data-start` + `data-duration` 识别，不要求 class |
 | 根元数据 | 根元素 `data-duration`，默认 1920×1080 | 根元素 `data-width/height/duration`，也接受 `<html data-resolution>` + `data-composition-duration`；缺省 1080×1920 竖屏，宽高须偶数，fps 只能 CLI（默认 30） |
-| 时间线 | 一个暂停的 GSAP root timeline 注册到 `window.__timelines` | 同一约定：`window.__timelines` 每个条目提供 `.time(t)`，GSAP 或手写桩都可；渲染器对所有条目调用 |
+| 时间线 | `window.__timelines` 中暂停的 GSAP root timeline | `window.__timelines` 每个条目提供 `.time(t)`，GSAP 或手写桩都可；渲染器对所有条目调用 |
 | 音频 | CLI / `media-use` 决定素材与混流 | 从 HTML 的 `<audio>` / `<video data-has-audio="true">` 的 `data-*` 解析后 FFmpeg 离线混流；`render` 无 `--audio`，只有 `vidrender-encode` 有 |
-| 自检闭环 | `init/lint/check/snapshot/preview/render` 等完整 CLI | 只有 `render`、HTTP 壳、encode；用 `--frames S-E --encoder dir` 导 PNG 看图代替，没有 lint/check/snapshot |
-| 生态 | ~450 registry blocks、Studio、cloud/lambda、9 个可安装 skill | 均无；只有 `examples/{hello,video,clip,static}` 和仓库内 `.claude/skills/vidrender/SKILL.md`（打开仓库自动加载，不需 `npx skills add`） |
-| 并行 | 无同形态内置并行 | M4 进程级并行，`--jobs` 控制；每段至少 250 帧，短片自动降为单 worker |
-| 截图 | 由 CLI 管理 | 默认 JPEG q80，`VIDRENDER_SHOT_FORMAT=png` 切无损 |
+| 工具面 | `init/lint/check/snapshot/preview/render` 等完整 CLI | 聚焦 `render`、HTTP 壳与 encode；用 `--frames S-E --encoder dir` 导 PNG 自查 |
+| 生态与扩展 | registry blocks、Studio、cloud/lambda、可安装 skill | 轻量聚焦：`examples/{hello,video,clip,static}` 和仓库内 `.claude/skills/vidrender/SKILL.md`（打开仓库自动加载，不需 `npx skills add`） |
 
 已实现细节：Chrome 后端自带 CDP 客户端与 beginFrame 后端，复用同一份 seek 桥与编码管线
 （Windows 实测走 CDP 截图回退，h264/1280×720/3 帧，~0.7s）；BGM 循环 mux（M2，

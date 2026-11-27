@@ -6,10 +6,12 @@ Render HTML compositions to MP4: **two capture paths (system WebView / Chrome he
 share one orchestration layer and encoder**. No runtime dependencies to install, millisecond
 startup, built for individual developers and local agent integration.
 
-The protocol follows [HyperFrames](https://github.com/heygen-com/hyperframes): its pipeline is
-`Puppeteer drives Chrome -> frame-by-frame seek -> screenshot -> FFmpeg encoding`. This project
-keeps the shape of that pipeline, rewrites the producer layer in Rust, and splits capture into
-two swappable kernels.
+A common way to turn HTML animation into video is to capture frames along a timeline and let an
+encoder assemble them. vidrender implements the orchestration layer (producer layer) in Rust and
+splits capture into two swappable kernels: system WebView (WebView2 / WKWebView) and Chrome
+headless-shell; encoding is handled uniformly by FFmpeg. HyperFrames is a mature tool in the
+same space, and vidrender keeps interoperable page conventions so existing HTML assets can be
+reused.
 
 > Status: **M1a small kernel + M1b WebView kernel + M2 audio + M5 Chrome kernel are working**.
 > Both WebView2 and headless-shell paths are verified end to end (H.264); looped BGM muxes into
@@ -19,11 +21,10 @@ two swappable kernels.
 
 ## Why it works
 
-Upstream does not use `HeadlessExperimental.beginFrame` on Windows either — that protocol only
-exists in `chrome-headless-shell` (Linux), and Windows/macOS fall back to
-`Page.captureScreenshot`. WebView2 exposes the same CDP surface via
-`CallDevToolsProtocolMethod`, so **system WebView plus screenshot capture is not a degraded
-path; it is the same route upstream already takes on Windows**.
+`HeadlessExperimental.beginFrame` only exists in `chrome-headless-shell` (Linux); on
+Windows/macOS the common approach is `Page.captureScreenshot`. WebView2 exposes the same CDP
+surface via `CallDevToolsProtocolMethod`, so **system WebView plus screenshot capture follows
+the same technical route as desktop Chrome, not a degraded path**.
 
 ## Structure (kernel + orchestration layer + two shells, Cargo workspace)
 
@@ -140,7 +141,8 @@ The renderer depends on only two things:
    ```
 
 2. **Animation** on `window.__timelines`: after the host calls `.time(t)` on every entry,
-   the DOM must be in the complete state for second t (upstream uses a paused GSAP timeline).
+   the DOM must be in the complete state for second t (a common implementation is a paused
+   GSAP timeline).
 
 `examples/hello` is a zero-dependency composition: a hand-written `.time()` stub replaces GSAP,
 so no CDN or bundled runtime is needed and it works as a smoke test.
@@ -189,22 +191,20 @@ with JPEG.
 
 ## Differences from HyperFrames
 
-The protocol layer is compatible (`window.__timelines`, frame-by-frame seek, video frame
-extraction, `data-*` timing), but this is not a port: only the orchestration layer was
-rewritten, and in-page animation seeking is still JS. Key differences:
+HyperFrames is a mature tool in the same space and vidrender keeps interoperable page
+conventions. The table below lists only objective differences, not judgments; in both tools
+in-page animation seeking is still done by JS.
 
 | Dimension | HyperFrames | vidrender |
 | --- | --- | --- |
 | Render kernel | Puppeteer-driven Chrome + FFmpeg | Rust orchestration + system WebView2/WKWebView or headless Chrome (CDP) + FFmpeg |
-| Runtime dependencies | Node.js 22+, `npx hyperframes` | No Node on the WebView path; prebuilt binary + FFmpeg. Chrome path needs a browser (bundled zip or system install); only automatic first download uses `npx` |
+| Runtime dependencies | Node.js ecosystem (`npx hyperframes`) | No Node on the WebView path; prebuilt binary + FFmpeg. Chrome path needs a browser (bundled zip or system install); only the automatic first download uses `npx` |
 | Timed elements | requires `class="clip"` | identified only by `data-start` + `data-duration`; no class needed |
 | Root metadata | `data-duration` on the root, 1920x1080 default | root `data-width/height/duration`, also accepts `<html data-resolution>` + `data-composition-duration`; default 1080x1920 portrait, even dimensions required, fps only via CLI (default 30) |
-| Timeline | one paused GSAP root timeline registered on `window.__timelines` | same convention: each `window.__timelines` entry provides `.time(t)`, GSAP or a hand-written stub; the renderer calls every entry |
+| Timeline | one paused GSAP root timeline registered on `window.__timelines` | each `window.__timelines` entry provides `.time(t)`, GSAP or a hand-written stub; the renderer calls every entry |
 | Audio | CLI / `media-use` chooses media and mixing | parsed from HTML `<audio>` / `<video data-has-audio="true">` `data-*` and mixed offline by FFmpeg; `render` has no `--audio`, only `vidrender-encode` does |
-| Feedback loop | full CLI with `init/lint/check/snapshot/preview/render` | only `render`, the HTTP shell and encode; use `--frames S-E --encoder dir` to inspect PNGs — no lint/check/snapshot |
-| Ecosystem | ~450 registry blocks, Studio, cloud/lambda, 9 installable skills | none of those; only `examples/{hello,video,clip,static}` and the repo-local `.claude/skills/vidrender/SKILL.md` (auto-loaded, no `npx skills add`) |
-| Parallelism | no built-in equivalent | M4 process-level parallelism via `--jobs`; at least 250 frames/segment, short films fall back to one worker |
-| Screenshots | managed by the CLI | JPEG q80 by default, `VIDRENDER_SHOT_FORMAT=png` for lossless |
+| Tooling | full CLI with `init/lint/check/snapshot/preview/render` | focused on `render`, the HTTP shell and encode; use `--frames S-E --encoder dir` to inspect PNGs |
+| Ecosystem | registry blocks, Studio, cloud/lambda, installable skills | intentionally lean: `examples/{hello,video,clip,static}` and the repo-local `.claude/skills/vidrender/SKILL.md` (auto-loaded, no `npx skills add`) |
 
 Implemented details: the Chrome backend ships its own CDP client and beginFrame backend on the
 same seek bridge and encoder (Windows verified via CDP screenshot fallback, h264/1280x720/3
